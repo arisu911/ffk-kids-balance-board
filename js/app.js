@@ -1,0 +1,634 @@
+// UI Controller for FFK Kids Balance Board (1-Device Backup + 4-Device P2P + Organizer Dashboard)
+(function (global) {
+  const Engine = global.FFK_ENGINE;
+  const BoardData = global.FFK_BOARD_DATA;
+  const Questions = global.FFK_QUESTIONS;
+  const BoardSvg = global.FFK_BOARD_SVG;
+  const Audio = global.FFK_AUDIO;
+  const Net = global.FFK_NETWORK;
+
+  const STORAGE_KEY = "ffk_kids_balance_state_v1";
+
+  let appMode = "local"; // "local" | "host" | "client"
+  let myPlayerId = null; // Used in "client" mode
+  let gameState = null;  // Authoritative state (local or host)
+  let clientPublicState = null;
+  let clientPrivateData = null;
+  let timerHandle = null;
+  let hostPlayersWaiting = [];
+  let organizerUnlocked = false;
+  let activeBorangTab = "1";
+
+  const $ = (id) => document.getElementById(id);
+
+  function fmtTime(sec) {
+    const s = Math.max(0, sec | 0);
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+  }
+
+  function showView(viewId) {
+    ["lobbyView", "gameView", "playerResultView", "organizerView"].forEach(id => {
+      $(id).classList.toggle("active", id === viewId);
+    });
+  }
+
+  function showLobbyError(msg) {
+    const el = $("lobbyError");
+    if (!msg) { el.classList.add("hidden"); return; }
+    el.textContent = msg;
+    el.classList.remove("hidden");
+  }
+
+  // ---- LOBBY SETUP ----
+  function renderLocalPlayerInputs() {
+    const count = Number($("localCountSelect").value);
+    const container = $("localPlayersList");
+    container.innerHTML = "";
+    for (let i = 0; i < count; i++) {
+      const tok = BoardData.tokenColors[i];
+      const div = document.createElement("div");
+      div.className = "player-setup-item";
+      div.innerHTML = `
+        <label>Player ${i + 1} Name
+          <input type="text" class="local-p-name" value="Player ${i + 1}" maxlength="18" />
+        </label>
+        <label>Token
+          <select class="local-p-color">
+            ${BoardData.tokenColors.map(c => `<option value="${c.id}" ${c.id === tok.id ? "selected" : ""}>${c.emoji} ${c.name}</option>`).join("")}
+          </select>
+        </label>
+      `;
+      container.appendChild(div);
+    }
+  }
+
+  document.querySelectorAll("[data-lobby-tab]").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("[data-lobby-tab]").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const target = btn.dataset.lobbyTab;
+      $("tabLocal").classList.toggle("active", target === "local");
+      $("tabHost").classList.toggle("active", target === "host");
+      $("tabJoin").classList.toggle("active", target === "join");
+      $("sharedSettings").classList.toggle("hidden", target === "join");
+      showLobbyError("");
+    });
+  });
+
+  $("localCountSelect").addEventListener("change", renderLocalPlayerInputs);
+  renderLocalPlayerInputs();
+
+  // Start 1-Device Local Game
+  $("startLocalBtn").addEventListener("click", () => {
+    appMode = "local";
+    organizerUnlocked = false;
+    const names = Array.from(document.querySelectorAll(".local-p-name")).map(el => el.value.trim() || "Player");
+    const colors = Array.from(document.querySelectorAll(".local-p-color")).map(el => el.value);
+    const playersInput = names.map((name, idx) => ({ id: `P${idx + 1}`, name, colorId: colors[idx] }));
+
+    gameState = Engine.createGameState({
+      mode: $("pacingSelect").value,
+      adminPin: $("adminPinInput").value || "1234",
+      playersInput,
+      boardData: BoardData,
+      questions: Questions
+    });
+    Engine.beginTurn(gameState);
+    startMasterClock();
+    showView("gameView");
+    renderAll();
+  });
+
+  // Host P2P Room
+  $("createRoomBtn").addEventListener("click", () => {
+    showLobbyError("");
+    const code = Net.makeRoomCode();
+    hostPlayersWaiting = [];
+    Net.startHost(code, {
+      onReady: (roomCode) => {
+        $("hostRoomSetup").classList.add("hidden");
+        $("hostRoomWaiting").classList.remove("hidden");
+        $("hostRoomCodeDisplay").textContent = roomCode;
+      },
+      onJoinRequest: (conn, msg) => {
+        if (hostPlayersWaiting.length >= 4 || (gameState && gameState.status === "PLAYING")) {
+          conn.send({ type: "JOIN_REJECTED", reason: "Room is full or match already started." });
+          return;
+        }
+        const pid = `P${hostPlayersWaiting.length + 1}`;
+        const playerObj = { id: pid, name: msg.name || `Player ${hostPlayersWaiting.length + 1}`, colorId: msg.colorId || "coral" };
+        hostPlayersWaiting.push(playerObj);
+        Net.registerClientConn(pid, conn);
+        conn.send({ type: "JOIN_ACCEPTED", playerId: pid, roomCode: code });
+        renderHostWaitingList();
+      },
+      onPlayerAction: (msg) => {
+        handleRemoteAction(msg);
+      },
+      onError: (err) => showLobbyError(err)
+    });
+  });
+
+  function renderHostWaitingList() {
+    const ul = $("hostConnectedList");
+    ul.innerHTML = hostPlayersWaiting.map(p => {
+      const tok = BoardData.tokenColors.find(c => c.id === p.colorId) || BoardData.tokenColors[0];
+      return `<li>${tok.emoji} ${p.name}</li>`;
+    }).join("");
+    $("startHostGameBtn").disabled = hostPlayersWaiting.length < 1;
+    $("startHostGameBtn").textContent = `Start P2P Match (${hostPlayersWaiting.length}/4 Players)`;
+  }
+
+  $("startHostGameBtn").addEventListener("click", () => {
+    appMode = "host";
+    organizerUnlocked = true;
+    gameState = Engine.createGameState({
+      mode: $("pacingSelect").value,
+      adminPin: $("adminPinInput").value || "1234",
+      playersInput: hostPlayersWaiting,
+      boardData: BoardData,
+      questions: Questions
+    });
+    Engine.beginTurn(gameState);
+    startMasterClock();
+    Net.broadcastToClients(gameState, Engine);
+    showView("gameView");
+    renderAll();
+  });
+
+  // Join P2P Room (Player Device)
+  $("joinRoomBtn").addEventListener("click", () => {
+    showLobbyError("");
+    const code = $("joinCodeInput").value.trim();
+    const name = $("joinNameInput").value.trim() || "Player";
+    const colorId = $("joinTokenSelect").value;
+    if (!code) { showLobbyError("Please enter a Room Code."); return; }
+
+    Net.joinRoom(code, name, colorId, {
+      onJoined: (msg) => {
+        appMode = "client";
+        myPlayerId = msg.playerId;
+        $("joinWaitingStatus").classList.remove("hidden");
+      },
+      onStateSync: (msg) => {
+        clientPublicState = msg.publicState;
+        clientPrivateData = msg.privateData;
+        if (clientPublicState.status === "FINISHED") {
+          showPlayerPrivateResultView();
+        } else {
+          showView("gameView");
+          renderAll();
+        }
+      },
+      onError: (err) => showLobbyError(err)
+    });
+  });
+
+  // ---- MASTER CLOCK (30 min = 10 min per circle) ----
+  function startMasterClock() {
+    if (timerHandle) clearInterval(timerHandle);
+    timerHandle = setInterval(() => {
+      if (!gameState || gameState.status !== "PLAYING") return;
+      const res = Engine.tickTimer(gameState);
+      if (res.circleChanged) {
+        Audio.playFanfare();
+      }
+      if (appMode === "host") {
+        Net.broadcastToClients(gameState, Engine);
+      }
+      if (gameState.status === "FINISHED") {
+        clearInterval(timerHandle);
+        if (appMode === "host") {
+          showOrganizerDashboard();
+        } else {
+          showPlayerPrivateResultView();
+        }
+      } else {
+        renderTimersOnly();
+        if (res.circleChanged) renderAll();
+      }
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ savedAt: Date.now(), circle: gameState.currentCircle })); } catch (_) {}
+    }, 1000);
+  }
+
+  function activePublicState() {
+    return appMode === "client" ? clientPublicState : gameState;
+  }
+
+  function renderTimersOnly() {
+    const pub = activePublicState();
+    if (!pub) return;
+    $("circleTimerDisplay").textContent = fmtTime(pub.circleTimeLeft);
+    $("totalTimerDisplay").textContent = fmtTime(pub.totalTimeLeft);
+  }
+
+  function renderAll() {
+    const pub = activePublicState();
+    if (!pub) return;
+
+    const circleObj = BoardData.circles[pub.currentCircle];
+    $("circleBadge").textContent = circleObj.name;
+    $("circleBadge").style.background = circleObj.color;
+    $("circleBadge").style.color = pub.currentCircle === "tijarah" ? "#0f172a" : "#ffffff";
+    $("circleSubtitle").textContent = circleObj.subtitle;
+    renderTimersOnly();
+
+    // Event banner
+    const eb = $("eventBanner");
+    eb.className = `event-banner ${pub.lastEvent ? pub.lastEvent.type : "info"}`;
+    $("eventTitle").textContent = pub.lastEvent ? pub.lastEvent.title : "";
+    $("eventMessage").textContent = pub.lastEvent ? pub.lastEvent.message : "";
+
+    // SVG Board
+    BoardSvg.renderBoard($("boardSvg"), pub, (circle, tile) => {
+      $("eventTitle").textContent = `${circle.name} — ${tile.label}`;
+      $("eventMessage").textContent = tile.desc;
+    });
+
+    // Turn Card
+    const curPlayer = pub.players[pub.currentPlayerIndex];
+    $("turnPlayerBadge").textContent = `${curPlayer.emoji} ${curPlayer.name}'s Turn`;
+    const isMyTurn = appMode === "local" || (appMode === "client" && myPlayerId === curPlayer.id);
+    const isHostSpectator = appMode === "host";
+
+    ["phaseAccounting", "phaseMathSelect", "phaseMathGate", "phaseRescue", "phaseTurnDone", "phaseWaiting"].forEach(id => {
+      $(id).classList.add("hidden");
+    });
+
+    if (isHostSpectator || !isMyTurn) {
+      $("turnPhaseLabel").textContent = pub.turnPhase.replace("_", " ");
+      $("waitingPlayerName").textContent = curPlayer.name;
+      $("phaseWaiting").classList.remove("hidden");
+    } else {
+      $("turnPhaseLabel").textContent = pub.turnPhase.replace("_", " ");
+      if (pub.turnPhase === "ACCOUNTING_GATE" && pub.activeQuestion) {
+        $("accQuestionText").textContent = pub.activeQuestion.question;
+        $("phaseAccounting").classList.remove("hidden");
+      } else if (pub.turnPhase === "MATH_SELECT") {
+        $("phaseMathSelect").classList.remove("hidden");
+      } else if (pub.turnPhase === "MATH_GATE" && pub.activeQuestion) {
+        $("mathStepsBadge").textContent = pub.activeQuestion.steps;
+        $("mathQuestionText").textContent = pub.activeQuestion.question;
+        $("mathAnswerInput").value = "";
+        $("phaseMathGate").classList.remove("hidden");
+      } else if (pub.turnPhase === "RESCUE_GATE" && pub.activeQuestion) {
+        $("rescueQuestionText").textContent = pub.activeQuestion.question;
+        $("phaseRescue").classList.remove("hidden");
+      } else if (pub.turnPhase === "TURN_DONE") {
+        $("turnDoneSummary").textContent = pub.lastEvent ? pub.lastEvent.message : "Turn complete!";
+        $("phaseTurnDone").classList.remove("hidden");
+      }
+    }
+
+    // Private Wallet & Borang 1/2
+    renderPrivatePanel(pub);
+  }
+
+  function renderPrivatePanel(pub) {
+    let priv = null;
+    if (appMode === "client") {
+      priv = clientPrivateData;
+    } else if (appMode === "local" && gameState) {
+      const cur = pub.players[pub.currentPlayerIndex];
+      priv = Engine.getPlayerPrivateData(gameState, cur.id);
+    } else if (appMode === "host") {
+      // Host device is Organizer: show quick host summary note in private box
+      $("privateOwnerBadge").textContent = "Organizer Host";
+      $("privCash").textContent = "Host Mode";
+      $("privLoan").textContent = "—";
+      $("privStars").textContent = "—";
+      $("privAcc").textContent = "Use Organizer";
+      $("borang1Content").innerHTML = `<p class="hint-text">Organizer controls the match. Click <strong>🛡️ Organizer</strong> above to advance circles or view Overall Results.</p>`;
+      $("borang2Content").innerHTML = "";
+      return;
+    }
+
+    if (!priv) return;
+    $("privateOwnerBadge").textContent = `${priv.emoji} ${priv.name}`;
+    $("privCash").textContent = `RM${priv.cash.toLocaleString()}`;
+    $("privLoan").textContent = `RM${priv.loan.toLocaleString()}`;
+    $("privStars").textContent = `${priv.mataAmal} ⭐`;
+    $("privAcc").textContent = `${priv.accountingAccuracy}% / ${priv.mathAccuracy}%`;
+
+    $("privTijarahLetters").textContent = priv.tijarahLetters.length ? priv.tijarahLetters.join(" ") : "None yet";
+    $("privJihadLetters").textContent = priv.jihadLetters.length ? priv.jihadLetters.join(" ") : "None yet";
+
+    const bizEl = $("privBusinessCard");
+    if (priv.pilihanBistari) {
+      bizEl.textContent = `🏢 Pilihan Bistari: ${priv.pilihanBistari.title} (+RM${priv.pilihanBistari.loopIncome}/loop)`;
+      bizEl.classList.remove("hidden");
+    } else if (priv.cucurAtap) {
+      bizEl.textContent = `🏪 Cucur Atap: ${priv.cucurAtap.title} (+RM${priv.cucurAtap.loopIncome}/loop)`;
+      bizEl.classList.remove("hidden");
+    } else {
+      bizEl.classList.add("hidden");
+    }
+
+    // Borang 1 (Cash Flow Statement)
+    const b1Rows = priv.borang1.revenue.map((r, i) => `<tr><td>${i + 1}. ${r.label}</td><td>RM${r.amount.toLocaleString()}</td></tr>`).join("");
+    $("borang1Content").innerHTML = `
+      <table class="borang-table">
+        <thead><tr><th>A) Revenue (Cash In)</th><th>RM</th></tr></thead>
+        <tbody>${b1Rows || `<tr><td colspan="2">No entries yet</td></tr>`}</tbody>
+        <tfoot><tr><th>Total Revenue</th><th>RM${priv.borang1.totalRevenue.toLocaleString()}</th></tr></tfoot>
+      </table>
+      <p style="margin:6px 0 0;color:#94a3b8;">B) Mata Amal Stars: <strong>${priv.borang1.mataAmalCount}</strong></p>
+    `;
+
+    // Borang 2 (Business Income Statement)
+    const rev2Rows = priv.borang2.revenue.map((r, i) => `<tr><td>${i + 1}. ${r.label}</td><td>+RM${r.amount.toLocaleString()}</td></tr>`).join("");
+    const exp2Rows = priv.borang2.expense.map((e, i) => `<tr><td>${i + 1}. ${e.label}</td><td>-RM${e.amount.toLocaleString()}</td></tr>`).join("");
+    $("borang2Content").innerHTML = `
+      <table class="borang-table">
+        <thead><tr><th>A) Revenue &amp; B) Expenses</th><th>RM</th></tr></thead>
+        <tbody>
+          ${rev2Rows}
+          ${exp2Rows}
+          ${!rev2Rows && !exp2Rows ? `<tr><td colspan="2">No entries yet</td></tr>` : ""}
+        </tbody>
+        <tfoot>
+          <tr><th>Net Profit (Revenue - Expense)</th><th>RM${priv.borang2.netProfit.toLocaleString()}</th></tr>
+        </tfoot>
+      </table>
+    `;
+  }
+
+  // ---- ACTION DISPATCH (Local vs P2P Client -> Host) ----
+  function dispatchAction(actionObj) {
+    if (appMode === "client") {
+      Net.sendActionToHost(actionObj);
+      return;
+    }
+    if (!gameState) return;
+    const pid = actionObj.playerId || gameState.players[gameState.currentPlayerIndex].id;
+
+    if (actionObj.action === "ACC") {
+      const res = Engine.submitAccountingAnswer(gameState, pid, actionObj.choice);
+      if (res.ok) res.correct ? Audio.playCorrect() : Audio.playWrong();
+    } else if (actionObj.action === "DIFF") {
+      Engine.selectMathDifficulty(gameState, pid, actionObj.difficulty);
+    } else if (actionObj.action === "MATH") {
+      const res = Engine.submitMathAnswer(gameState, pid, actionObj.answer);
+      if (res.ok) res.correct ? Audio.playCoin() : Audio.playWrong();
+    } else if (actionObj.action === "RESCUE") {
+      const res = Engine.submitRescueAnswer(gameState, pid, actionObj.choice);
+      if (res.ok) res.rescued ? Audio.playCorrect() : Audio.playWrong();
+    } else if (actionObj.action === "NEXT_TURN") {
+      Engine.advanceToNextPlayer(gameState);
+    } else if (actionObj.action === "EXCHANGE_STAR") {
+      const res = Engine.exchangeMataAmalForLetter(gameState, pid);
+      gameState.lastEvent = { title: "Letter Exchange", message: res.ok ? res.message : res.error, type: res.ok ? "success" : "warning" };
+    } else if (actionObj.action === "TAKE_LOAN") {
+      const res = Engine.takeRibaFreeLoan(gameState, pid, actionObj.amount);
+      gameState.lastEvent = { title: "Qardhul Hasan Loan", message: res.ok ? res.message : res.error, type: res.ok ? "info" : "warning" };
+    } else if (actionObj.action === "REPAY_LOAN") {
+      const res = Engine.repayLoan(gameState, pid);
+      gameState.lastEvent = { title: "Loan Repayment", message: res.ok ? res.message : res.error, type: res.ok ? "success" : "warning" };
+    }
+
+    if (appMode === "host") Net.broadcastToClients(gameState, Engine);
+    renderAll();
+  }
+
+  function handleRemoteAction(msg) {
+    if (!gameState || gameState.status !== "PLAYING") return;
+    dispatchAction(msg);
+  }
+
+  // Turn Buttons
+  $("btnRevenue").addEventListener("click", () => dispatchAction({ action: "ACC", choice: "REVENUE", playerId: myPlayerId }));
+  $("btnExpense").addEventListener("click", () => dispatchAction({ action: "ACC", choice: "EXPENSE", playerId: myPlayerId }));
+  document.querySelectorAll("[data-diff]").forEach(b => {
+    b.addEventListener("click", () => dispatchAction({ action: "DIFF", difficulty: b.dataset.diff, playerId: myPlayerId }));
+  });
+  $("submitMathBtn").addEventListener("click", () => {
+    const val = $("mathAnswerInput").value.trim();
+    if (val !== "") dispatchAction({ action: "MATH", answer: val, playerId: myPlayerId });
+  });
+  $("mathAnswerInput").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("submitMathBtn").click();
+  });
+  document.querySelectorAll(".num-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const k = btn.dataset.num;
+      const inp = $("mathAnswerInput");
+      if (k === "C") inp.value = "";
+      else if (k === "OK") $("submitMathBtn").click();
+      else inp.value += k;
+    });
+  });
+
+  $("btnRescueRev").addEventListener("click", () => dispatchAction({ action: "RESCUE", choice: "REVENUE", playerId: myPlayerId }));
+  $("btnRescueExp").addEventListener("click", () => dispatchAction({ action: "RESCUE", choice: "EXPENSE", playerId: myPlayerId }));
+  $("nextTurnBtn").addEventListener("click", () => dispatchAction({ action: "NEXT_TURN", playerId: myPlayerId }));
+
+  // Private Actions
+  $("exchangeStarBtn").addEventListener("click", () => dispatchAction({ action: "EXCHANGE_STAR", playerId: myPlayerId }));
+  $("takeLoanBtn").addEventListener("click", () => {
+    const amt = global.prompt("Enter Qardhul Hasan (0% interest) loan amount (RM):", "500");
+    if (amt) dispatchAction({ action: "TAKE_LOAN", amount: Number(amt), playerId: myPlayerId });
+  });
+  $("repayLoanBtn").addEventListener("click", () => dispatchAction({ action: "REPAY_LOAN", playerId: myPlayerId }));
+
+  document.querySelectorAll(".borang-tab").forEach(tab => {
+    tab.addEventListener("click", () => {
+      document.querySelectorAll(".borang-tab").forEach(t => t.classList.remove("active"));
+      tab.classList.add("active");
+      activeBorangTab = tab.dataset.borang;
+      $("borang1Content").classList.toggle("hidden", activeBorangTab !== "1");
+      $("borang2Content").classList.toggle("hidden", activeBorangTab !== "2");
+    });
+  });
+
+  // ---- END OF GAME: PRIVATE PLAYER VIEW vs ORGANIZER DASHBOARD ----
+  function showPlayerPrivateResultView(selectedId) {
+    showView("playerResultView");
+    let priv = null;
+    if (appMode === "client") {
+      priv = clientPrivateData;
+      $("localPlayerSwitcher").classList.add("hidden");
+      $("openOrganizerFromResults").classList.add("hidden"); // Remote players NEVER see Organizer button
+    } else if (gameState) {
+      $("localPlayerSwitcher").classList.remove("hidden");
+      $("openOrganizerFromResults").classList.remove("hidden");
+      const sel = $("localResultPlayerSelect");
+      if (!sel.options.length) {
+        sel.innerHTML = gameState.players.map(p => `<option value="${p.id}">${p.emoji} ${p.name}</option>`).join("");
+      }
+      const targetId = selectedId || sel.value || gameState.players[0].id;
+      priv = Engine.getPlayerPrivateData(gameState, targetId);
+    }
+
+    if (!priv) return;
+    $("privResultTitle").textContent = `${priv.emoji} ${priv.name}'s Personal Summary`;
+    $("privResultBody").innerHTML = `
+      <div class="priv-stat"><small>Net Cash (Cash - Loan)</small><strong>RM${priv.netCash.toLocaleString()}</strong></div>
+      <div class="priv-stat"><small>Mata Amal Stars</small><strong>${priv.mataAmal} ⭐</strong></div>
+      <div class="priv-stat"><small>Accounting Accuracy</small><strong>${priv.accountingAccuracy}% (${priv.accCorrect}/${priv.accTotal})</strong></div>
+      <div class="priv-stat"><small>Math Accuracy</small><strong>${priv.mathAccuracy}% (${priv.mathCorrect}/${priv.mathTotal})</strong></div>
+      <div class="priv-stat"><small>T.I.J.A.R.A.H Letters</small><strong>${priv.tijarahLetters.length}/7</strong></div>
+      <div class="priv-stat"><small>J.I.H.A.D B.I.S.N.E.S Letters</small><strong>${priv.jihadLetters.length}/11</strong></div>
+    `;
+  }
+
+  $("localResultPlayerSelect").addEventListener("change", (e) => showPlayerPrivateResultView(e.target.value));
+
+  function showOrganizerDashboard() {
+    if (!gameState) return;
+    showView("organizerView");
+    const rows = Engine.getOrganizerOverallResults(gameState);
+    const top = rows[0];
+    $("winnerBanner").textContent = top
+      ? `🏆 Top Performer: ${top.emoji} ${top.name} — Overall Score: RM${top.overallScore.toLocaleString()} | Net Cash: RM${top.netCash.toLocaleString()} | Mata Amal: ${top.mataAmal} ⭐`
+      : "No player data.";
+
+    $("organizerTableBody").innerHTML = rows.map(r => `
+      <tr>
+        <td><strong>#${r.rank}</strong></td>
+        <td>${r.emoji} ${r.name}</td>
+        <td><strong>RM${r.netCash.toLocaleString()}</strong></td>
+        <td>RM${r.cash.toLocaleString()} / RM${r.loan.toLocaleString()}</td>
+        <td>${r.mataAmal} ⭐</td>
+        <td>${r.tijarahLetters.length}/7 &bull; ${r.jihadLetters.length}/11</td>
+        <td>${r.accountingAccuracy}% (${r.accCorrect}/${r.accTotal})</td>
+        <td>${r.mathAccuracy}% (${r.mathCorrect}/${r.mathTotal})</td>
+        <td><strong>RM${r.overallScore.toLocaleString()}</strong></td>
+        <td>${r.fullWinMet ? "✅ YES" : "⏱️ Timed"}</td>
+      </tr>
+    `).join("");
+  }
+
+  $("printReportBtn").addEventListener("click", () => global.print());
+  $("downloadCsvBtn").addEventListener("click", () => {
+    if (!gameState) return;
+    const csv = Engine.exportOrganizerCsv(gameState);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "FFK_Kids_Balance_Board_Results.csv";
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  $("backFromOrgBtn").addEventListener("click", () => {
+    if (gameState && gameState.status === "PLAYING") showView("gameView");
+    else showPlayerPrivateResultView();
+  });
+
+  $("playAgainBtn").addEventListener("click", () => {
+    if (timerHandle) clearInterval(timerHandle);
+    Net.cleanup();
+    location.reload();
+  });
+
+  // ---- MODALS & TOP CONTROLS ----
+  function openModal(modalId) {
+    $("modalBackdrop").classList.remove("hidden");
+    ["calcModal", "rulesModal", "organizerModal"].forEach(id => {
+      $(id).classList.toggle("hidden", id !== modalId);
+    });
+  }
+  function closeModal() {
+    $("modalBackdrop").classList.add("hidden");
+  }
+  document.querySelectorAll("[data-close-modal]").forEach(b => b.addEventListener("click", closeModal));
+
+  $("soundToggleBtn").addEventListener("click", () => {
+    const m = Audio.toggleMute();
+    $("soundToggleBtn").textContent = m ? "🔇 Muted" : "🔊 Sound";
+  });
+  $("calcBtn").addEventListener("click", () => openModal("calcModal"));
+  $("rulesBtn").addEventListener("click", () => openModal("rulesModal"));
+  $("openRulesFromLobby").addEventListener("click", () => openModal("rulesModal"));
+
+  $("organizerControlsBtn").addEventListener("click", () => {
+    if (appMode === "client") {
+      global.alert("Organizer controls are available only on the Host/Organizer device.");
+      return;
+    }
+    $("pinErrorMsg").classList.add("hidden");
+    $("pinGateBox").classList.toggle("hidden", organizerUnlocked);
+    $("orgControlsUnlocked").classList.toggle("hidden", !organizerUnlocked);
+    openModal("organizerModal");
+  });
+
+  $("openOrganizerFromResults").addEventListener("click", () => {
+    if (organizerUnlocked) { showOrganizerDashboard(); return; }
+    $("pinErrorMsg").classList.add("hidden");
+    $("pinGateBox").classList.remove("hidden");
+    $("orgControlsUnlocked").classList.add("hidden");
+    openModal("organizerModal");
+  });
+
+  $("verifyPinBtn").addEventListener("click", () => {
+    const entered = $("verifyPinInput").value.trim();
+    if (gameState && entered === gameState.adminPin) {
+      organizerUnlocked = true;
+      $("pinGateBox").classList.add("hidden");
+      $("orgControlsUnlocked").classList.remove("hidden");
+      if (gameState.status === "FINISHED") {
+        closeModal();
+        showOrganizerDashboard();
+      }
+    } else {
+      $("pinErrorMsg").textContent = "Incorrect Organizer Admin PIN.";
+      $("pinErrorMsg").classList.remove("hidden");
+    }
+  });
+
+  $("forceNextCircleBtn").addEventListener("click", () => {
+    if (!gameState) return;
+    Engine.transitionToNextCircle(gameState);
+    Audio.playFanfare();
+    if (appMode === "host") Net.broadcastToClients(gameState, Engine);
+    closeModal();
+    if (gameState.status === "FINISHED") {
+      if (timerHandle) clearInterval(timerHandle);
+      showOrganizerDashboard();
+    } else {
+      renderAll();
+    }
+  });
+
+  $("forceEndMatchBtn").addEventListener("click", () => {
+    if (!gameState) return;
+    gameState.status = "FINISHED";
+    gameState.turnPhase = "FINISHED";
+    if (timerHandle) clearInterval(timerHandle);
+    if (appMode === "host") Net.broadcastToClients(gameState, Engine);
+    closeModal();
+    showOrganizerDashboard();
+  });
+
+  $("viewOrgDashboardBtn").addEventListener("click", () => {
+    closeModal();
+    showOrganizerDashboard();
+  });
+
+  // Mini Calculator Logic
+  let calcExpr = "";
+  document.querySelectorAll(".c-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const c = btn.dataset.c;
+      if (c === "C") { calcExpr = ""; $("calcDisplay").value = "0"; return; }
+      if (c === "=") {
+        try {
+          if (/^[0-9+\-*/.\s]+$/.test(calcExpr)) {
+            const val = Function(`"use strict"; return (${calcExpr})`)();
+            calcExpr = String(Math.round(val * 100) / 100);
+            $("calcDisplay").value = calcExpr;
+          }
+        } catch (_) {
+          calcExpr = "";
+          $("calcDisplay").value = "Error";
+        }
+        return;
+      }
+      calcExpr += c;
+      $("calcDisplay").value = calcExpr;
+    });
+  });
+})(window);

@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FFK Kids Balance Board — Financial Literacy Game</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- LOBBY VIEW -->
+  <section id="lobbyView" class="view active">
+    <div class="lobby-card">
+      <div class="brand-header">
+        <h1>FFK KIDS BALANCE BOARD</h1>
+        <p class="subtitle">FUN FINANCIAL LITERACY FOR KIDS</p>
+      </div>
+
+      <div class="mode-tabs" role="tablist">
+        <button class="tab-btn active" data-lobby-tab="local">1-Device Local (Offline)</button>
+        <button class="tab-btn" data-lobby-tab="host">Host 4-Device (Organizer)</button>
+        <button class="tab-btn" data-lobby-tab="join">Join Room (Player)</button>
+      </div>
+
+      <!-- Shared Game Settings (Local & Host) -->
+      <div id="sharedSettings" class="settings-box">
+        <div class="form-row">
+          <label>
+            Game Pacing
+            <select id="pacingSelect">
+              <option value="full">30-Min Full Mode (10 min / circle)</option>
+              <option value="demo">Fast Demo Mode (2 min / circle)</option>
+            </select>
+          </label>
+          <label>
+            Organizer Admin PIN
+            <input id="adminPinInput" type="password" value="1234" maxlength="8" placeholder="Default: 1234" />
+          </label>
+        </div>
+      </div>
+
+      <!-- TAB: 1-Device Local -->
+      <div id="tabLocal" class="lobby-panel active">
+        <div class="form-row">
+          <label>
+            Number of Players
+            <select id="localCountSelect">
+              <option value="2">2 Players</option>
+              <option value="3">3 Players</option>
+              <option value="4" selected>4 Players</option>
+            </select>
+          </label>
+        </div>
+        <div id="localPlayersList" class="players-setup-grid"></div>
+        <button id="startLocalBtn" class="btn btn-primary btn-lg">Start 1-Device Game</button>
+      </div>
+
+      <!-- TAB: Host P2P -->
+      <div id="tabHost" class="lobby-panel">
+        <p class="hint-text">Organizer hosts the board &amp; 10-min circle clock. Up to 4 players join from their own phones/laptops ($0 P2P WebRTC).</p>
+        <div id="hostRoomSetup">
+          <button id="createRoomBtn" class="btn btn-primary btn-lg">Create 4-Device Room</button>
+        </div>
+        <div id="hostRoomWaiting" class="hidden">
+          <div class="room-code-banner">
+            <span>ROOM CODE:</span>
+            <strong id="hostRoomCodeDisplay">----</strong>
+          </div>
+          <p class="hint-text">Share this code with up to 4 players. Connected players:</p>
+          <ul id="hostConnectedList" class="connected-list"></ul>
+          <button id="startHostGameBtn" class="btn btn-success btn-lg" disabled>Start P2P Match (Need 1+ Player)</button>
+        </div>
+      </div>
+
+      <!-- TAB: Join P2P -->
+      <div id="tabJoin" class="lobby-panel">
+        <div class="form-row">
+          <label>
+            Room Code
+            <input id="joinCodeInput" type="text" maxlength="6" placeholder="e.g. A7K2" style="text-transform:uppercase" />
+          </label>
+          <label>
+            Your Name
+            <input id="joinNameInput" type="text" maxlength="18" placeholder="Enter your name" />
+          </label>
+          <label>
+            Ocean Token
+            <select id="joinTokenSelect">
+              <option value="coral">🦀 Coral Red</option>
+              <option value="aqua">🐬 Dolphin Blue</option>
+              <option value="gold">⭐ Starfish Gold</option>
+              <option value="emerald">🐢 Sea Turtle</option>
+            </select>
+          </label>
+        </div>
+        <button id="joinRoomBtn" class="btn btn-primary btn-lg">Join Room</button>
+        <div id="joinWaitingStatus" class="status-pill hidden">Connected! Waiting for Organizer to start...</div>
+      </div>
+
+      <div id="lobbyError" class="alert-error hidden"></div>
+
+      <div class="lobby-footer">
+        <button id="openRulesFromLobby" class="btn btn-ghost">📖 Buku Panduan (Rules)</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- GAMEPLAY VIEW -->
+  <section id="gameView" class="view">
+    <header class="top-bar">
+      <div class="top-left">
+        <span id="circleBadge" class="circle-badge">Circle 1: Laluan Hasobah</span>
+        <span id="circleSubtitle" class="circle-sub">Earning Pocket Money</span>
+      </div>
+      <div class="timers-group">
+        <div class="timer-pill">
+          <small>Circle Time</small>
+          <strong id="circleTimerDisplay">10:00</strong>
+        </div>
+        <div class="timer-pill">
+          <small>Total Left</small>
+          <strong id="totalTimerDisplay">30:00</strong>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button id="soundToggleBtn" class="btn btn-sm btn-ghost" title="Toggle Sound">🔊 Sound</button>
+        <button id="calcBtn" class="btn btn-sm btn-ghost">🧮 Calculator</button>
+        <button id="rulesBtn" class="btn btn-sm btn-ghost">📖 Rules</button>
+        <button id="organizerControlsBtn" class="btn btn-sm btn-accent">🛡️ Organizer</button>
+      </div>
+    </header>
+
+    <main class="game-grid">
+      <!-- LEFT: Interactive SVG Board & Turn Action Panel -->
+      <div class="board-column">
+        <div class="board-wrapper">
+          <svg id="boardSvg" aria-label="FFK Kids Balance Board"></svg>
+        </div>
+        <div id="eventBanner" class="event-banner info">
+          <strong id="eventTitle">Welcome!</strong>
+          <p id="eventMessage">Answer the Accounting question to begin.</p>
+        </div>
+      </div>
+
+      <!-- RIGHT: Active Turn Card + Private Player Wallet & Borang 1/2 -->
+      <div class="panel-column">
+        <!-- Turn Interaction Card -->
+        <div id="turnCard" class="card turn-card">
+          <div class="turn-header">
+            <span id="turnPlayerBadge" class="player-pill">🦀 Player 1's Turn</span>
+            <span id="turnPhaseLabel" class="phase-tag">Accounting Gate</span>
+          </div>
+
+          <!-- Phase 1: Accounting Question -->
+          <div id="phaseAccounting" class="phase-box">
+            <p class="prompt-label">Classify this transaction:</p>
+            <h3 id="accQuestionText" class="question-text">Loading...</h3>
+            <div class="btn-pair">
+              <button id="btnRevenue" class="btn btn-revenue">📈 REVENUE (Money In)</button>
+              <button id="btnExpense" class="btn btn-expense">📉 EXPENSE (Money Out)</button>
+            </div>
+          </div>
+
+          <!-- Phase 2: Choose Math Difficulty -->
+          <div id="phaseMathSelect" class="phase-box hidden">
+            <p class="prompt-label">Choose your Math Challenge to move:</p>
+            <div class="diff-grid">
+              <button class="btn btn-diff easy" data-diff="easy">
+                <strong>Easy (+ / -)</strong>
+                <span>Move 2 Spaces</span>
+              </button>
+              <button class="btn btn-diff medium" data-diff="medium">
+                <strong>Medium (× / ÷)</strong>
+                <span>Move 4 Spaces</span>
+              </button>
+              <button class="btn btn-diff hard" data-diff="hard">
+                <strong>Hard (Word Problem)</strong>
+                <span>Move 6 Spaces</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Phase 3: Math Answer + Numpad -->
+          <div id="phaseMathGate" class="phase-box hidden">
+            <p class="prompt-label">Solve to move <strong id="mathStepsBadge">2</strong> spaces:</p>
+            <h3 id="mathQuestionText" class="question-text">...</h3>
+            <div class="math-input-row">
+              <input id="mathAnswerInput" type="number" inputmode="numeric" placeholder="Type answer..." />
+              <button id="submitMathBtn" class="btn btn-primary">Submit</button>
+            </div>
+            <div class="numpad">
+              <button class="num-btn" data-num="1">1</button>
+              <button class="num-btn" data-num="2">2</button>
+              <button class="num-btn" data-num="3">3</button>
+              <button class="num-btn" data-num="4">4</button>
+              <button class="num-btn" data-num="5">5</button>
+              <button class="num-btn" data-num="6">6</button>
+              <button class="num-btn" data-num="7">7</button>
+              <button class="num-btn" data-num="8">8</button>
+              <button class="num-btn" data-num="9">9</button>
+              <button class="num-btn" data-num="C">C</button>
+              <button class="num-btn" data-num="0">0</button>
+              <button class="num-btn" data-num="OK">✓</button>
+            </div>
+          </div>
+
+          <!-- Phase 4: Rescue Question -->
+          <div id="phaseRescue" class="phase-box hidden">
+            <p class="prompt-label">🛟 Rescue Question — Answer correctly to avoid skipping 1 turn!</p>
+            <h3 id="rescueQuestionText" class="question-text">...</h3>
+            <div class="btn-pair">
+              <button id="btnRescueRev" class="btn btn-revenue">📈 REVENUE</button>
+              <button id="btnRescueExp" class="btn btn-expense">📉 EXPENSE</button>
+            </div>
+          </div>
+
+          <!-- Phase 5: Turn Complete -->
+          <div id="phaseTurnDone" class="phase-box hidden">
+            <p id="turnDoneSummary" class="question-text">Turn complete!</p>
+            <button id="nextTurnBtn" class="btn btn-primary btn-lg">Pass Turn to Next Player ➔</button>
+          </div>
+
+          <!-- Waiting for remote player (P2P) -->
+          <div id="phaseWaiting" class="phase-box hidden">
+            <p class="hint-text">Waiting for <strong id="waitingPlayerName">another player</strong> to finish their turn...</p>
+          </div>
+        </div>
+
+        <!-- Private Player Wallet & Digital Borang 1 / 2 -->
+        <div class="card private-panel">
+          <div class="private-header">
+            <h3>🔒 My Private Wallet &amp; Statements</h3>
+            <span id="privateOwnerBadge" class="mini-badge">You</span>
+          </div>
+
+          <div class="stats-grid">
+            <div class="stat-box">
+              <small>Cash</small>
+              <strong id="privCash">RM100</strong>
+            </div>
+            <div class="stat-box">
+              <small>Riba-Free Loan</small>
+              <strong id="privLoan">RM0</strong>
+            </div>
+            <div class="stat-box">
+              <small>Mata Amal</small>
+              <strong id="privStars">0 ⭐</strong>
+            </div>
+            <div class="stat-box">
+              <small>Accuracy</small>
+              <strong id="privAcc">0% / 0%</strong>
+            </div>
+          </div>
+
+          <div class="letters-box">
+            <div><small>T.I.J.A.R.A.H:</small> <span id="privTijarahLetters" class="letter-chips">None yet</span></div>
+            <div><small>J.I.H.A.D B.I.S.N.E.S:</small> <span id="privJihadLetters" class="letter-chips">None yet</span></div>
+            <div id="privBusinessCard" class="business-tag hidden"></div>
+          </div>
+
+          <div class="quick-actions-row">
+            <button id="exchangeStarBtn" class="btn btn-sm btn-accent">⭐→🔤 2 Stars for Letter</button>
+            <button id="takeLoanBtn" class="btn btn-sm btn-ghost">🏦 Qardhul Hasan Loan</button>
+            <button id="repayLoanBtn" class="btn btn-sm btn-ghost">💸 Repay Loan</button>
+          </div>
+
+          <!-- Live Borang 1 & 2 Tabs -->
+          <div class="borang-tabs">
+            <button class="borang-tab active" data-borang="1">Borang 1 (Cash Flow)</button>
+            <button class="borang-tab" data-borang="2">Borang 2 (Income Stmt)</button>
+          </div>
+          <div id="borang1Content" class="borang-box"></div>
+          <div id="borang2Content" class="borang-box hidden"></div>
+        </div>
+      </div>
+    </main>
+  </section>
+
+  <!-- END-OF-GAME: PLAYER PRIVATE RESULT VIEW -->
+  <section id="playerResultView" class="view">
+    <div class="result-card">
+      <div class="brand-badge">🏁 MATCH COMPLETE (30 MINUTES)</div>
+      <h2 id="privResultTitle">Your Personal Result</h2>
+      <p class="hint-text">Only you can see your individual summary. Overall standings are available to the Organizer only.</p>
+
+      <div id="localPlayerSwitcher" class="hidden" style="margin-bottom:12px;">
+        <label>Switch Player Private View:
+          <select id="localResultPlayerSelect"></select>
+        </label>
+      </div>
+
+      <div id="privResultBody" class="priv-result-grid"></div>
+
+      <div class="result-actions">
+        <button id="openOrganizerFromResults" class="btn btn-accent">🛡️ Organizer Overall Results (PIN)</button>
+        <button id="playAgainBtn" class="btn btn-ghost">Play New Match</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- END-OF-GAME: ORGANIZER / ADMIN OVERALL RESULTS DASHBOARD -->
+  <section id="organizerView" class="view">
+    <div class="organizer-card">
+      <div class="org-header">
+        <div>
+          <div class="brand-badge">🛡️ ORGANIZER / ADMIN ONLY</div>
+          <h2>Overall Results &amp; Assessment Report</h2>
+        </div>
+        <div class="org-actions">
+          <button id="printReportBtn" class="btn btn-primary">🖨️ Print Report</button>
+          <button id="downloadCsvBtn" class="btn btn-success">📥 Download CSV</button>
+          <button id="backFromOrgBtn" class="btn btn-ghost">Back</button>
+        </div>
+      </div>
+
+      <div id="winnerBanner" class="winner-banner"></div>
+
+      <div class="table-scroll">
+        <table class="org-table">
+          <thead>
+            <tr>
+              <th>Rank</th>
+              <th>Player</th>
+              <th>Net Cash</th>
+              <th>Cash / Loan</th>
+              <th>Mata Amal</th>
+              <th>Letters (T / JB)</th>
+              <th>Accounting %</th>
+              <th>Math %</th>
+              <th>Overall Score</th>
+              <th>Full Win?</th>
+            </tr>
+          </thead>
+          <tbody id="organizerTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- MODALS -->
+  <div id="modalBackdrop" class="modal-backdrop hidden">
+    <!-- Calculator Modal -->
+    <div id="calcModal" class="modal hidden">
+      <div class="modal-head">
+        <h3>🧮 Digital Kalkulator</h3>
+        <button class="btn-close" data-close-modal>✕</button>
+      </div>
+      <input id="calcDisplay" type="text" readonly value="0" class="calc-display" />
+      <div class="calc-grid">
+        <button class="c-btn" data-c="7">7</button><button class="c-btn" data-c="8">8</button><button class="c-btn" data-c="9">9</button><button class="c-btn op" data-c="/">÷</button>
+        <button class="c-btn" data-c="4">4</button><button class="c-btn" data-c="5">5</button><button class="c-btn" data-c="6">6</button><button class="c-btn op" data-c="*">×</button>
+        <button class="c-btn" data-c="1">1</button><button class="c-btn" data-c="2">2</button><button class="c-btn" data-c="3">3</button><button class="c-btn op" data-c="-">-</button>
+        <button class="c-btn" data-c="C">C</button><button class="c-btn" data-c="0">0</button><button class="c-btn eq" data-c="=">=</button><button class="c-btn op" data-c="+">+</button>
+      </div>
+    </div>
+
+    <!-- Rules (Buku Panduan) Modal -->
+    <div id="rulesModal" class="modal modal-lg hidden">
+      <div class="modal-head">
+        <h3>📖 Buku Panduan — How to Play</h3>
+        <button class="btn-close" data-close-modal>✕</button>
+      </div>
+      <div class="rules-body">
+        <h4>1. 30-Minute Adventure (10 Minutes Per Circle)</h4>
+        <ul>
+          <li><strong>Circle 1 — Laluan Hasobah (10:00):</strong> Earn pocket money from simple tasks.</li>
+          <li><strong>Circle 2 — Laluan Tijarah (10:00):</strong> Run a <em>Kad Cucur Atap</em> mini-business, earn loop income, and collect letters <strong>T.I.J.A.R.A.H</strong> (RM500 each).</li>
+          <li><strong>Circle 3 — Laluan Jihad Bisnes (10:00):</strong> Buy a <em>Kad Pilihan Bistari</em> (10% buy-in), manage revenue &amp; expenses, donate, and collect <strong>J.I.H.A.D B.I.S.N.E.S</strong> (RM1,000 each) + <em>Mata Amal</em> stars.</li>
+        </ul>
+        <h4>2. Turn Rules (Accounting + Basic Math)</h4>
+        <ul>
+          <li><strong>Step 1 (Accounting Gate):</strong> Classify the scenario as <strong>REVENUE</strong> (money in) or <strong>EXPENSE</strong> (money out).</li>
+          <li><strong>Step 2 (Math Movement):</strong> Pick <strong>Easy (+2 spaces)</strong>, <strong>Medium (+4 spaces)</strong>, or <strong>Hard (+6 spaces)</strong> and solve the math problem to move!</li>
+          <li><strong>Rescue Question:</strong> Land on a Skip Turn square? Answer 1 Rescue Question to keep your next turn.</li>
+        </ul>
+        <h4>3. Riba-Free Loan &amp; Results</h4>
+        <ul>
+          <li>Need cash? Take a <strong>0% interest Qardhul Hasan</strong> loan from the Jurubank and repay it anytime.</li>
+          <li>Players see only their own private results; only the <strong>Organizer/Admin</strong> sees the overall leaderboard.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Organizer Controls / PIN Modal -->
+    <div id="organizerModal" class="modal hidden">
+      <div class="modal-head">
+        <h3>🛡️ Organizer / Admin Controls</h3>
+        <button class="btn-close" data-close-modal>✕</button>
+      </div>
+      <div id="pinGateBox">
+        <p class="hint-text">Enter Organizer Admin PIN to access stage controls &amp; Overall Results:</p>
+        <input id="verifyPinInput" type="password" placeholder="Admin PIN" class="full-input" />
+        <button id="verifyPinBtn" class="btn btn-primary" style="margin-top:10px;width:100%;">Unlock Organizer Controls</button>
+        <p id="pinErrorMsg" class="alert-error hidden" style="margin-top:8px;"></p>
+      </div>
+      <div id="orgControlsUnlocked" class="hidden">
+        <button id="forceNextCircleBtn" class="btn btn-accent" style="width:100%;margin-bottom:8px;">⏭️ Advance to Next Circle Now</button>
+        <button id="forceEndMatchBtn" class="btn btn-expense" style="width:100%;margin-bottom:8px;">🏁 End Match &amp; Show Overall Results</button>
+        <button id="viewOrgDashboardBtn" class="btn btn-primary" style="width:100%;">📊 Open Overall Results Dashboard</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Scripts: PeerJS CDN for $0 P2P WebRTC + Offline-capable local scripts -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="js/boardData.js"></script>
+  <script src="js/questionsEn.js"></script>
+  <script src="js/audio.js"></script>
+  <script src="js/boardSvg.js"></script>
+  <script src="js/gameEngine.js"></script>
+  <script src="js/network.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
