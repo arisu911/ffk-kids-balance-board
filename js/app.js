@@ -1,4 +1,4 @@
-// UI Controller for FFK Kids Balance Board (1-Device Backup + 4-Device P2P + Organizer Dashboard)
+// UI Controller for FFK Kids Balance Board (Solo vs AI + Pass-and-Play + 4-Device P2P + Open Results)
 (function (global) {
   const Engine = global.FFK_ENGINE;
   const BoardData = global.FFK_BOARD_DATA;
@@ -7,16 +7,16 @@
   const Audio = global.FFK_AUDIO;
   const Net = global.FFK_NETWORK;
 
-  const STORAGE_KEY = "ffk_kids_balance_state_v1";
+  const STORAGE_KEY = "ffk_kids_balance_state_v2";
 
   let appMode = "local"; // "local" | "host" | "client"
-  let myPlayerId = null; // Used in "client" mode
+  let myPlayerId = null; // Used in "host" (P1) and "client" (P2..P4)
   let gameState = null;  // Authoritative state (local or host)
   let clientPublicState = null;
   let clientPrivateData = null;
   let timerHandle = null;
+  let botTimerHandle = null;
   let hostPlayersWaiting = [];
-  let organizerUnlocked = false;
   let activeBorangTab = "1";
 
   const $ = (id) => document.getElementById(id);
@@ -29,7 +29,7 @@
   }
 
   function showView(viewId) {
-    ["lobbyView", "gameView", "playerResultView", "organizerView"].forEach(id => {
+    ["lobbyView", "gameView", "resultsView"].forEach(id => {
       $(id).classList.toggle("active", id === viewId);
     });
   }
@@ -44,18 +44,21 @@
   // ---- LOBBY SETUP ----
   function renderLocalPlayerInputs() {
     const count = Number($("localCountSelect").value);
+    const isSoloAi = $("localPlayTypeSelect").value === "solo_ai";
     const container = $("localPlayersList");
     container.innerHTML = "";
     for (let i = 0; i < count; i++) {
       const tok = BoardData.tokenColors[i];
+      const isBot = isSoloAi && i > 0;
+      const defaultName = isBot ? `Bot ${tok.name.split(" ")[0]}` : `Player ${i + 1}`;
       const div = document.createElement("div");
       div.className = "player-setup-item";
       div.innerHTML = `
-        <label>Player ${i + 1} Name
-          <input type="text" class="local-p-name" value="Player ${i + 1}" maxlength="18" />
+        <label>${isBot ? `🤖 AI Bot ${i}` : `Player ${i + 1} Name`}
+          <input type="text" class="local-p-name" value="${defaultName}" maxlength="18" ${isBot ? "readonly" : ""} />
         </label>
         <label>Token
-          <select class="local-p-color">
+          <select class="local-p-color" ${isBot ? "disabled" : ""}>
             ${BoardData.tokenColors.map(c => `<option value="${c.id}" ${c.id === tok.id ? "selected" : ""}>${c.emoji} ${c.name}</option>`).join("")}
           </select>
         </label>
@@ -77,20 +80,26 @@
     });
   });
 
+  $("localPlayTypeSelect").addEventListener("change", renderLocalPlayerInputs);
   $("localCountSelect").addEventListener("change", renderLocalPlayerInputs);
   renderLocalPlayerInputs();
 
-  // Start 1-Device Local Game
+  // Start 1-Device Local / Solo vs AI Game
   $("startLocalBtn").addEventListener("click", () => {
     appMode = "local";
-    organizerUnlocked = false;
+    myPlayerId = null;
+    const isSoloAi = $("localPlayTypeSelect").value === "solo_ai";
     const names = Array.from(document.querySelectorAll(".local-p-name")).map(el => el.value.trim() || "Player");
     const colors = Array.from(document.querySelectorAll(".local-p-color")).map(el => el.value);
-    const playersInput = names.map((name, idx) => ({ id: `P${idx + 1}`, name, colorId: colors[idx] }));
+    const playersInput = names.map((name, idx) => ({
+      id: `P${idx + 1}`,
+      name,
+      colorId: colors[idx],
+      isBot: isSoloAi && idx > 0
+    }));
 
     gameState = Engine.createGameState({
       mode: $("pacingSelect").value,
-      adminPin: $("adminPinInput").value || "1234",
       playersInput,
       boardData: BoardData,
       questions: Questions
@@ -99,26 +108,36 @@
     startMasterClock();
     showView("gameView");
     renderAll();
+    scheduleBotIfNeeded();
   });
 
-  // Host P2P Room
+  // Host & Play P2P Room (Host plays as Player 1!)
   $("createRoomBtn").addEventListener("click", () => {
     showLobbyError("");
     const code = Net.makeRoomCode();
-    hostPlayersWaiting = [];
+    const hostName = $("hostNameInput").value.trim() || "Player 1";
+    const hostColor = $("hostTokenSelect").value;
+    hostPlayersWaiting = [{ id: "P1", name: hostName, colorId: hostColor, isBot: false, isHost: true }];
+
     Net.startHost(code, {
       onReady: (roomCode) => {
         $("hostRoomSetup").classList.add("hidden");
         $("hostRoomWaiting").classList.remove("hidden");
         $("hostRoomCodeDisplay").textContent = roomCode;
+        renderHostWaitingList();
       },
       onJoinRequest: (conn, msg) => {
         if (hostPlayersWaiting.length >= 4 || (gameState && gameState.status === "PLAYING")) {
-          conn.send({ type: "JOIN_REJECTED", reason: "Room is full or match already started." });
+          conn.send({ type: "JOIN_REJECTED", reason: "Room is full (max 4) or match already started." });
           return;
         }
         const pid = `P${hostPlayersWaiting.length + 1}`;
-        const playerObj = { id: pid, name: msg.name || `Player ${hostPlayersWaiting.length + 1}`, colorId: msg.colorId || "coral" };
+        const playerObj = {
+          id: pid,
+          name: msg.name || `Player ${hostPlayersWaiting.length + 1}`,
+          colorId: msg.colorId || "aqua",
+          isBot: false
+        };
         hostPlayersWaiting.push(playerObj);
         Net.registerClientConn(pid, conn);
         conn.send({ type: "JOIN_ACCEPTED", playerId: pid, roomCode: code });
@@ -135,19 +154,38 @@
     const ul = $("hostConnectedList");
     ul.innerHTML = hostPlayersWaiting.map(p => {
       const tok = BoardData.tokenColors.find(c => c.id === p.colorId) || BoardData.tokenColors[0];
-      return `<li>${tok.emoji} ${p.name}</li>`;
+      return `<li>${tok.emoji} ${p.name}${p.isHost ? " (You)" : ""}</li>`;
     }).join("");
-    $("startHostGameBtn").disabled = hostPlayersWaiting.length < 1;
-    $("startHostGameBtn").textContent = `Start P2P Match (${hostPlayersWaiting.length}/4 Players)`;
+    $("startHostGameBtn").textContent = `Start Match (${hostPlayersWaiting.length}/4 Humans)`;
   }
 
   $("startHostGameBtn").addEventListener("click", () => {
     appMode = "host";
-    organizerUnlocked = true;
+    myPlayerId = "P1";
+    const finalPlayers = hostPlayersWaiting.slice();
+    if ($("hostFillBotsCheck").checked) {
+      const usedColors = new Set(finalPlayers.map(p => p.colorId));
+      const availColors = BoardData.tokenColors.filter(c => !usedColors.has(c.id));
+      let idx = 0;
+      while (finalPlayers.length < 4) {
+        const tok = availColors[idx] || BoardData.tokenColors[finalPlayers.length % BoardData.tokenColors.length];
+        finalPlayers.push({
+          id: `P${finalPlayers.length + 1}`,
+          name: `Bot ${tok.name.split(" ")[0]}`,
+          colorId: tok.id,
+          isBot: true
+        });
+        idx++;
+      }
+    }
+    if (finalPlayers.length < 2) {
+      showLobbyError("Need at least 2 players (wait for a friend or check 'Fill empty slots with AI Bots').");
+      return;
+    }
+
     gameState = Engine.createGameState({
       mode: $("pacingSelect").value,
-      adminPin: $("adminPinInput").value || "1234",
-      playersInput: hostPlayersWaiting,
+      playersInput: finalPlayers,
       boardData: BoardData,
       questions: Questions
     });
@@ -156,6 +194,7 @@
     Net.broadcastToClients(gameState, Engine);
     showView("gameView");
     renderAll();
+    scheduleBotIfNeeded();
   });
 
   // Join P2P Room (Player Device)
@@ -176,7 +215,7 @@
         clientPublicState = msg.publicState;
         clientPrivateData = msg.privateData;
         if (clientPublicState.status === "FINISHED") {
-          showPlayerPrivateResultView();
+          showResultsView();
         } else {
           showView("gameView");
           renderAll();
@@ -186,6 +225,39 @@
     });
   });
 
+  // ---- AI BOT TURN AUTOMATION ----
+  function clearBotTimer() {
+    if (botTimerHandle) {
+      clearTimeout(botTimerHandle);
+      botTimerHandle = null;
+    }
+  }
+
+  function scheduleBotIfNeeded() {
+    clearBotTimer();
+    if (appMode === "client" || !gameState || gameState.status !== "PLAYING") return;
+    const cur = gameState.players[gameState.currentPlayerIndex];
+    if (!cur || !cur.isBot) return;
+
+    botTimerHandle = setTimeout(() => {
+      if (!gameState || gameState.status !== "PLAYING") return;
+      Engine.executeBotTurn(gameState);
+      if (gameState.lastEvent && gameState.lastEvent.type === "error") Audio.playWrong();
+      else Audio.playCoin();
+
+      if (appMode === "host") Net.broadcastToClients(gameState, Engine);
+      renderAll();
+
+      botTimerHandle = setTimeout(() => {
+        if (!gameState || gameState.status !== "PLAYING") return;
+        Engine.advanceToNextPlayer(gameState);
+        if (appMode === "host") Net.broadcastToClients(gameState, Engine);
+        renderAll();
+        scheduleBotIfNeeded();
+      }, 1100);
+    }, 850);
+  }
+
   // ---- MASTER CLOCK (30 min = 10 min per circle) ----
   function startMasterClock() {
     if (timerHandle) clearInterval(timerHandle);
@@ -193,6 +265,7 @@
       if (!gameState || gameState.status !== "PLAYING") return;
       const res = Engine.tickTimer(gameState);
       if (res.circleChanged) {
+        clearBotTimer();
         Audio.playFanfare();
       }
       if (appMode === "host") {
@@ -200,14 +273,14 @@
       }
       if (gameState.status === "FINISHED") {
         clearInterval(timerHandle);
-        if (appMode === "host") {
-          showOrganizerDashboard();
-        } else {
-          showPlayerPrivateResultView();
-        }
+        clearBotTimer();
+        showResultsView();
       } else {
         renderTimersOnly();
-        if (res.circleChanged) renderAll();
+        if (res.circleChanged) {
+          renderAll();
+          scheduleBotIfNeeded();
+        }
       }
       try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ savedAt: Date.now(), circle: gameState.currentCircle })); } catch (_) {}
     }, 1000);
@@ -235,6 +308,10 @@
     $("circleSubtitle").textContent = circleObj.subtitle;
     renderTimersOnly();
 
+    // Hide match-advance buttons for remote P2P clients
+    $("nextCircleBtn").classList.toggle("hidden", appMode === "client");
+    $("endMatchBtn").classList.toggle("hidden", appMode === "client");
+
     // Event banner
     const eb = $("eventBanner");
     eb.className = `event-banner ${pub.lastEvent ? pub.lastEvent.type : "info"}`;
@@ -249,17 +326,16 @@
 
     // Turn Card
     const curPlayer = pub.players[pub.currentPlayerIndex];
-    $("turnPlayerBadge").textContent = `${curPlayer.emoji} ${curPlayer.name}'s Turn`;
-    const isMyTurn = appMode === "local" || (appMode === "client" && myPlayerId === curPlayer.id);
-    const isHostSpectator = appMode === "host";
+    $("turnPlayerBadge").textContent = `${curPlayer.isBot ? "🤖 " : ""}${curPlayer.emoji} ${curPlayer.name}'s Turn`;
+    const isMyTurn = !curPlayer.isBot && (appMode === "local" || (myPlayerId && myPlayerId === curPlayer.id));
 
     ["phaseAccounting", "phaseMathSelect", "phaseMathGate", "phaseRescue", "phaseTurnDone", "phaseWaiting"].forEach(id => {
       $(id).classList.add("hidden");
     });
 
-    if (isHostSpectator || !isMyTurn) {
-      $("turnPhaseLabel").textContent = pub.turnPhase.replace("_", " ");
-      $("waitingPlayerName").textContent = curPlayer.name;
+    if (!isMyTurn) {
+      $("turnPhaseLabel").textContent = curPlayer.isBot ? "AI BOT TURN" : pub.turnPhase.replace("_", " ");
+      $("waitingPlayerName").textContent = curPlayer.isBot ? `🤖 ${curPlayer.name} (AI)` : curPlayer.name;
       $("phaseWaiting").classList.remove("hidden");
     } else {
       $("turnPhaseLabel").textContent = pub.turnPhase.replace("_", " ");
@@ -282,7 +358,6 @@
       }
     }
 
-    // Private Wallet & Borang 1/2
     renderPrivatePanel(pub);
   }
 
@@ -290,19 +365,12 @@
     let priv = null;
     if (appMode === "client") {
       priv = clientPrivateData;
+    } else if (appMode === "host" && gameState) {
+      priv = Engine.getPlayerPrivateData(gameState, myPlayerId || "P1");
     } else if (appMode === "local" && gameState) {
       const cur = pub.players[pub.currentPlayerIndex];
-      priv = Engine.getPlayerPrivateData(gameState, cur.id);
-    } else if (appMode === "host") {
-      // Host device is Organizer: show quick host summary note in private box
-      $("privateOwnerBadge").textContent = "Organizer Host";
-      $("privCash").textContent = "Host Mode";
-      $("privLoan").textContent = "—";
-      $("privStars").textContent = "—";
-      $("privAcc").textContent = "Use Organizer";
-      $("borang1Content").innerHTML = `<p class="hint-text">Organizer controls the match. Click <strong>🛡️ Organizer</strong> above to advance circles or view Overall Results.</p>`;
-      $("borang2Content").innerHTML = "";
-      return;
+      const targetId = cur.isBot ? gameState.players[0].id : cur.id;
+      priv = Engine.getPlayerPrivateData(gameState, targetId);
     }
 
     if (!priv) return;
@@ -326,7 +394,6 @@
       bizEl.classList.add("hidden");
     }
 
-    // Borang 1 (Cash Flow Statement)
     const b1Rows = priv.borang1.revenue.map((r, i) => `<tr><td>${i + 1}. ${r.label}</td><td>RM${r.amount.toLocaleString()}</td></tr>`).join("");
     $("borang1Content").innerHTML = `
       <table class="borang-table">
@@ -337,7 +404,6 @@
       <p style="margin:6px 0 0;color:#94a3b8;">B) Mata Amal Stars: <strong>${priv.borang1.mataAmalCount}</strong></p>
     `;
 
-    // Borang 2 (Business Income Statement)
     const rev2Rows = priv.borang2.revenue.map((r, i) => `<tr><td>${i + 1}. ${r.label}</td><td>+RM${r.amount.toLocaleString()}</td></tr>`).join("");
     const exp2Rows = priv.borang2.expense.map((e, i) => `<tr><td>${i + 1}. ${e.label}</td><td>-RM${e.amount.toLocaleString()}</td></tr>`).join("");
     $("borang2Content").innerHTML = `
@@ -377,6 +443,7 @@
       if (res.ok) res.rescued ? Audio.playCorrect() : Audio.playWrong();
     } else if (actionObj.action === "NEXT_TURN") {
       Engine.advanceToNextPlayer(gameState);
+      scheduleBotIfNeeded();
     } else if (actionObj.action === "EXCHANGE_STAR") {
       const res = Engine.exchangeMataAmalForLetter(gameState, pid);
       gameState.lastEvent = { title: "Letter Exchange", message: res.ok ? res.message : res.error, type: res.ok ? "success" : "warning" };
@@ -424,7 +491,7 @@
   $("btnRescueExp").addEventListener("click", () => dispatchAction({ action: "RESCUE", choice: "EXPENSE", playerId: myPlayerId }));
   $("nextTurnBtn").addEventListener("click", () => dispatchAction({ action: "NEXT_TURN", playerId: myPlayerId }));
 
-  // Private Actions
+  // Private Wallet Actions
   $("exchangeStarBtn").addEventListener("click", () => dispatchAction({ action: "EXCHANGE_STAR", playerId: myPlayerId }));
   $("takeLoanBtn").addEventListener("click", () => {
     const amt = global.prompt("Enter Qardhul Hasan (0% interest) loan amount (RM):", "500");
@@ -442,22 +509,45 @@
     });
   });
 
-  // ---- END OF GAME: PRIVATE PLAYER VIEW vs ORGANIZER DASHBOARD ----
-  function showPlayerPrivateResultView(selectedId) {
-    showView("playerResultView");
+  // ---- END OF GAME: OPEN WINNER, LEADERBOARD & PERSONAL SUMMARY ----
+  function showResultsView(selectedId) {
+    showView("resultsView");
+    const rows = appMode === "client"
+      ? (clientPublicState && clientPublicState.overallResults ? clientPublicState.overallResults : [])
+      : (gameState ? Engine.getOverallResults(gameState) : []);
+
+    const top = rows[0];
+    $("winnerBanner").textContent = top
+      ? `🏆 Winner: ${top.emoji} ${top.name} — Overall Score: RM${top.overallScore.toLocaleString()} | Net Cash: RM${top.netCash.toLocaleString()} | Mata Amal: ${top.mataAmal} ⭐`
+      : "No match data.";
+
+    $("leaderboardTableBody").innerHTML = rows.map(r => `
+      <tr>
+        <td><strong>#${r.rank}</strong></td>
+        <td>${r.emoji} ${r.name}</td>
+        <td><strong>RM${r.netCash.toLocaleString()}</strong></td>
+        <td>RM${r.cash.toLocaleString()} / RM${r.loan.toLocaleString()}</td>
+        <td>${r.mataAmal} ⭐</td>
+        <td>${r.tijarahLetters.length}/7 &bull; ${r.jihadLetters.length}/11</td>
+        <td>${r.accountingAccuracy}% (${r.accCorrect}/${r.accTotal})</td>
+        <td>${r.mathAccuracy}% (${r.mathCorrect}/${r.mathTotal})</td>
+        <td><strong>RM${r.overallScore.toLocaleString()}</strong></td>
+        <td>${r.fullWinMet ? "✅ YES" : "⏱️ Timed"}</td>
+      </tr>
+    `).join("");
+
     let priv = null;
     if (appMode === "client") {
       priv = clientPrivateData;
       $("localPlayerSwitcher").classList.add("hidden");
-      $("openOrganizerFromResults").classList.add("hidden"); // Remote players NEVER see Organizer button
     } else if (gameState) {
       $("localPlayerSwitcher").classList.remove("hidden");
-      $("openOrganizerFromResults").classList.remove("hidden");
       const sel = $("localResultPlayerSelect");
       if (!sel.options.length) {
-        sel.innerHTML = gameState.players.map(p => `<option value="${p.id}">${p.emoji} ${p.name}</option>`).join("");
+        sel.innerHTML = gameState.players.map(p => `<option value="${p.id}">${p.isBot ? "🤖 " : ""}${p.emoji} ${p.name}</option>`).join("");
       }
-      const targetId = selectedId || sel.value || gameState.players[0].id;
+      const targetId = selectedId || sel.value || (myPlayerId || gameState.players[0].id);
+      sel.value = targetId;
       priv = Engine.getPlayerPrivateData(gameState, targetId);
     }
 
@@ -473,38 +563,28 @@
     `;
   }
 
-  $("localResultPlayerSelect").addEventListener("change", (e) => showPlayerPrivateResultView(e.target.value));
-
-  function showOrganizerDashboard() {
-    if (!gameState) return;
-    showView("organizerView");
-    const rows = Engine.getOrganizerOverallResults(gameState);
-    const top = rows[0];
-    $("winnerBanner").textContent = top
-      ? `🏆 Top Performer: ${top.emoji} ${top.name} — Overall Score: RM${top.overallScore.toLocaleString()} | Net Cash: RM${top.netCash.toLocaleString()} | Mata Amal: ${top.mataAmal} ⭐`
-      : "No player data.";
-
-    $("organizerTableBody").innerHTML = rows.map(r => `
-      <tr>
-        <td><strong>#${r.rank}</strong></td>
-        <td>${r.emoji} ${r.name}</td>
-        <td><strong>RM${r.netCash.toLocaleString()}</strong></td>
-        <td>RM${r.cash.toLocaleString()} / RM${r.loan.toLocaleString()}</td>
-        <td>${r.mataAmal} ⭐</td>
-        <td>${r.tijarahLetters.length}/7 &bull; ${r.jihadLetters.length}/11</td>
-        <td>${r.accountingAccuracy}% (${r.accCorrect}/${r.accTotal})</td>
-        <td>${r.mathAccuracy}% (${r.mathCorrect}/${r.mathTotal})</td>
-        <td><strong>RM${r.overallScore.toLocaleString()}</strong></td>
-        <td>${r.fullWinMet ? "✅ YES" : "⏱️ Timed"}</td>
-      </tr>
-    `).join("");
-  }
+  $("localResultPlayerSelect").addEventListener("change", (e) => showResultsView(e.target.value));
 
   $("printReportBtn").addEventListener("click", () => global.print());
   $("downloadCsvBtn").addEventListener("click", () => {
-    if (!gameState) return;
-    const csv = Engine.exportOrganizerCsv(gameState);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const rows = appMode === "client"
+      ? (clientPublicState && clientPublicState.overallResults ? clientPublicState.overallResults : [])
+      : (gameState ? Engine.getOverallResults(gameState) : []);
+    if (!rows.length) return;
+    const headers = [
+      "Rank", "Player Name", "Net Cash (RM)", "Cash (RM)", "Loan (RM)",
+      "Mata Amal Stars", "Tijarah Letters", "Jihad Bisnes Letters",
+      "Accounting Accuracy (%)", "Math Accuracy (%)", "Overall Score", "Full Win Met"
+    ];
+    const lines = [headers.join(",")];
+    rows.forEach(r => {
+      lines.push([
+        r.rank, `"${r.name.replace(/"/g, '""')}"`, r.netCash, r.cash, r.loan,
+        r.mataAmal, r.tijarahLetters.length, r.jihadLetters.length,
+        r.accountingAccuracy, r.mathAccuracy, r.overallScore, r.fullWinMet ? "YES" : "NO"
+      ].join(","));
+    });
+    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
@@ -513,21 +593,17 @@
     URL.revokeObjectURL(url);
   });
 
-  $("backFromOrgBtn").addEventListener("click", () => {
-    if (gameState && gameState.status === "PLAYING") showView("gameView");
-    else showPlayerPrivateResultView();
-  });
-
   $("playAgainBtn").addEventListener("click", () => {
     if (timerHandle) clearInterval(timerHandle);
+    clearBotTimer();
     Net.cleanup();
     location.reload();
   });
 
-  // ---- MODALS & TOP CONTROLS ----
+  // ---- TOP BAR CONTROLS ----
   function openModal(modalId) {
     $("modalBackdrop").classList.remove("hidden");
-    ["calcModal", "rulesModal", "organizerModal"].forEach(id => {
+    ["calcModal", "rulesModal"].forEach(id => {
       $(id).classList.toggle("hidden", id !== modalId);
     });
   }
@@ -544,68 +620,29 @@
   $("rulesBtn").addEventListener("click", () => openModal("rulesModal"));
   $("openRulesFromLobby").addEventListener("click", () => openModal("rulesModal"));
 
-  $("organizerControlsBtn").addEventListener("click", () => {
-    if (appMode === "client") {
-      global.alert("Organizer controls are available only on the Host/Organizer device.");
-      return;
-    }
-    $("pinErrorMsg").classList.add("hidden");
-    $("pinGateBox").classList.toggle("hidden", organizerUnlocked);
-    $("orgControlsUnlocked").classList.toggle("hidden", !organizerUnlocked);
-    openModal("organizerModal");
-  });
-
-  $("openOrganizerFromResults").addEventListener("click", () => {
-    if (organizerUnlocked) { showOrganizerDashboard(); return; }
-    $("pinErrorMsg").classList.add("hidden");
-    $("pinGateBox").classList.remove("hidden");
-    $("orgControlsUnlocked").classList.add("hidden");
-    openModal("organizerModal");
-  });
-
-  $("verifyPinBtn").addEventListener("click", () => {
-    const entered = $("verifyPinInput").value.trim();
-    if (gameState && entered === gameState.adminPin) {
-      organizerUnlocked = true;
-      $("pinGateBox").classList.add("hidden");
-      $("orgControlsUnlocked").classList.remove("hidden");
-      if (gameState.status === "FINISHED") {
-        closeModal();
-        showOrganizerDashboard();
-      }
-    } else {
-      $("pinErrorMsg").textContent = "Incorrect Organizer Admin PIN.";
-      $("pinErrorMsg").classList.remove("hidden");
-    }
-  });
-
-  $("forceNextCircleBtn").addEventListener("click", () => {
-    if (!gameState) return;
+  $("nextCircleBtn").addEventListener("click", () => {
+    if (!gameState || appMode === "client") return;
+    clearBotTimer();
     Engine.transitionToNextCircle(gameState);
     Audio.playFanfare();
     if (appMode === "host") Net.broadcastToClients(gameState, Engine);
-    closeModal();
     if (gameState.status === "FINISHED") {
       if (timerHandle) clearInterval(timerHandle);
-      showOrganizerDashboard();
+      showResultsView();
     } else {
       renderAll();
+      scheduleBotIfNeeded();
     }
   });
 
-  $("forceEndMatchBtn").addEventListener("click", () => {
-    if (!gameState) return;
+  $("endMatchBtn").addEventListener("click", () => {
+    if (!gameState || appMode === "client") return;
+    clearBotTimer();
     gameState.status = "FINISHED";
     gameState.turnPhase = "FINISHED";
     if (timerHandle) clearInterval(timerHandle);
     if (appMode === "host") Net.broadcastToClients(gameState, Engine);
-    closeModal();
-    showOrganizerDashboard();
-  });
-
-  $("viewOrgDashboardBtn").addEventListener("click", () => {
-    closeModal();
-    showOrganizerDashboard();
+    showResultsView();
   });
 
   // Mini Calculator Logic

@@ -61,7 +61,7 @@
         conn.send({
           type: "STATE_SYNC",
           publicState,
-          privateData // Strictly ONLY this player's own data!
+          privateData
         });
       }
     }

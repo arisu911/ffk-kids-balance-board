@@ -14,10 +14,11 @@
     return Math.round((correct / total) * 100);
   }
 
-  function createPlayer(id, name, tokenObj, peerId = null) {
+  function createPlayer(id, name, tokenObj, peerId = null, isBot = false) {
     return {
       id,
       peerId,
+      isBot: Boolean(isBot),
       name: (name || `Player ${id}`).trim().slice(0, 20),
       colorId: tokenObj.id,
       colorHex: tokenObj.hex,
@@ -51,7 +52,6 @@
   function createGameState(options) {
     const {
       mode = "full", // "full" (600s/circle = 30m) | "demo" (120s/circle = 6m)
-      adminPin = "1234",
       playersInput = [],
       boardData,
       questions
@@ -61,12 +61,11 @@
     const tokenColors = boardData.tokenColors;
     const players = playersInput.map((p, idx) => {
       const tok = tokenColors.find(t => t.id === p.colorId) || tokenColors[idx % tokenColors.length];
-      return createPlayer(p.id || `P${idx + 1}`, p.name || `Player ${idx + 1}`, tok, p.peerId || null);
+      return createPlayer(p.id || `P${idx + 1}`, p.name || `Player ${idx + 1}`, tok, p.peerId || null, p.isBot);
     });
 
     return {
       mode,
-      adminPin: String(adminPin || "1234"),
       circleDuration,
       status: "PLAYING", // PLAYING | FINISHED
       currentCircle: "hasobah",
@@ -422,7 +421,7 @@
       state.activeQuestion = null;
       state.lastEvent = {
         title: "30 Minutes Complete — Match Finished!",
-        message: "Players can view their private results. Organizer can view the Overall Results Dashboard.",
+        message: "Match complete! Everyone can now view the Winner, Leaderboard, and Personal Summary.",
         type: "success"
       };
       return { finished: true };
@@ -476,7 +475,48 @@
     return { ok: true, message: `Repaid RM${pay.toLocaleString()} toward your riba-free loan.` };
   }
 
-  // Strictly sanitized public state for P2P broadcast (NO cash/accuracy/borang of other players)
+  // Executes a complete AI Bot turn when current player is an AI opponent
+  function executeBotTurn(state) {
+    if (state.status !== "PLAYING") return { ok: false };
+    const bot = state.players[state.currentPlayerIndex];
+    if (!bot || !bot.isBot) return { ok: false };
+
+    if (state.turnPhase === "ACCOUNTING_GATE" && state.activeQuestion) {
+      const correctAns = state.activeQuestion.answer;
+      const botPick = Math.random() < 0.80 ? correctAns : (correctAns === "REVENUE" ? "EXPENSE" : "REVENUE");
+      const accRes = submitAccountingAnswer(state, bot.id, botPick);
+      if (!accRes.correct) {
+        state.lastEvent = {
+          title: `🤖 ${bot.name} Missed Accounting`,
+          message: `${bot.name} answered ${botPick}. ${accRes.feedback}`,
+          type: "error"
+        };
+        return { ok: true, step: "TURN_DONE" };
+      }
+    }
+
+    if (state.turnPhase === "MATH_SELECT") {
+      const r = Math.random();
+      const diff = r < 0.45 ? "easy" : r < 0.82 ? "medium" : "hard";
+      selectMathDifficulty(state, bot.id, diff);
+    }
+
+    if (state.turnPhase === "MATH_GATE" && state.activeQuestion) {
+      const ans = state.activeQuestion.answer;
+      const botAns = Math.random() < 0.80 ? ans : ans + 3;
+      submitMathAnswer(state, bot.id, botAns);
+    }
+
+    if (state.turnPhase === "RESCUE_GATE" && state.activeQuestion) {
+      const correctAns = state.activeQuestion.answer;
+      const botPick = Math.random() < 0.75 ? correctAns : (correctAns === "REVENUE" ? "EXPENSE" : "REVENUE");
+      submitRescueAnswer(state, bot.id, botPick);
+    }
+
+    return { ok: true, step: state.turnPhase };
+  }
+
+  // Public board state for P2P broadcast (includes full overall results once FINISHED)
   function getSanitizedPublicState(state) {
     return {
       status: state.status,
@@ -491,12 +531,14 @@
       players: state.players.map(p => ({
         id: p.id,
         name: p.name,
+        isBot: p.isBot,
         colorId: p.colorId,
         colorHex: p.colorHex,
         emoji: p.emoji,
         tileIndex: p.tileIndex,
         skipTurns: p.skipTurns
-      }))
+      })),
+      overallResults: state.status === "FINISHED" ? getOrganizerOverallResults(state) : null
     };
   }
 
@@ -597,6 +639,7 @@
   const api = {
     createGameState,
     beginTurn,
+    executeBotTurn,
     submitAccountingAnswer,
     selectMathDifficulty,
     submitMathAnswer,
@@ -609,7 +652,9 @@
     repayLoan,
     getSanitizedPublicState,
     getPlayerPrivateData,
+    getOverallResults: getOrganizerOverallResults,
     getOrganizerOverallResults,
+    exportResultsCsv: exportOrganizerCsv,
     exportOrganizerCsv
   };
 
