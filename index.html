@@ -121,7 +121,7 @@
       <div id="lobbyError" class="alert-error hidden"></div>
 
       <div class="lobby-footer">
-        <button id="openRulesFromLobby" class="btn btn-ghost">📖 Buku Panduan (Rules)</button>
+        <button id="openRulesFromLobby" class="btn btn-ghost">📖 Game Guide (Rules)</button>
       </div>
     </div>
   </section>
@@ -160,54 +160,44 @@
         </div>
         <div id="eventBanner" class="event-banner info">
           <strong id="eventTitle">Welcome!</strong>
-          <p id="eventMessage">Answer the Accounting question to begin.</p>
+          <p id="eventMessage">Tap Easy, Medium, or Hard on the right to answer a Finance Question and move!</p>
         </div>
       </div>
 
-      <!-- RIGHT: Active Turn Card + Private Player Wallet & Borang 1/2 -->
+      <!-- RIGHT: Active Turn Card + Private Player Wallet & Form 1/2 -->
       <div class="panel-column">
         <!-- Turn Interaction Card -->
         <div id="turnCard" class="card turn-card">
           <div class="turn-header">
             <span id="turnPlayerBadge" class="player-pill">🦀 Player 1's Turn</span>
-            <span id="turnPhaseLabel" class="phase-tag">Accounting Gate</span>
+            <span id="turnPhaseLabel" class="phase-tag">Choose Difficulty</span>
           </div>
 
-          <!-- Phase 1: Accounting Question -->
-          <div id="phaseAccounting" class="phase-box">
-            <p class="prompt-label">Classify this transaction:</p>
-            <h3 id="accQuestionText" class="question-text">Loading...</h3>
-            <div class="btn-pair">
-              <button id="btnRevenue" class="btn btn-revenue">📈 REVENUE (Money In)</button>
-              <button id="btnExpense" class="btn btn-expense">📉 EXPENSE (Money Out)</button>
-            </div>
-          </div>
-
-          <!-- Phase 2: Choose Math Difficulty -->
-          <div id="phaseMathSelect" class="phase-box hidden">
-            <p class="prompt-label">Choose your Math Challenge to move:</p>
+          <!-- Phase 1: Choose Finance Quiz Difficulty -->
+          <div id="phaseMathSelect" class="phase-box">
+            <div class="action-callout">👇 STEP 1: Tap Easy, Medium, or Hard to answer a Finance Question &amp; move!</div>
             <div class="diff-grid">
               <button class="btn btn-diff easy" data-diff="easy">
-                <strong>Easy (+ / -)</strong>
+                <strong>Easy (Basic Money)</strong>
                 <span>Move 2 Spaces</span>
               </button>
               <button class="btn btn-diff medium" data-diff="medium">
-                <strong>Medium (× / ÷)</strong>
+                <strong>Medium (× / ÷ / Shop)</strong>
                 <span>Move 4 Spaces</span>
               </button>
               <button class="btn btn-diff hard" data-diff="hard">
-                <strong>Hard (Word Problem)</strong>
+                <strong>Hard (Budgeting)</strong>
                 <span>Move 6 Spaces</span>
               </button>
             </div>
           </div>
 
-          <!-- Phase 3: Math Answer + Numpad -->
+          <!-- Phase 2: Finance Question Answer + Numpad -->
           <div id="phaseMathGate" class="phase-box hidden">
-            <p class="prompt-label">Solve to move <strong id="mathStepsBadge">2</strong> spaces:</p>
+            <p class="prompt-label">Solve to move <strong id="mathStepsBadge">2</strong> spaces <span id="mathUnitHint" class="unit-hint"></span>:</p>
             <h3 id="mathQuestionText" class="question-text">...</h3>
             <div class="math-input-row">
-              <input id="mathAnswerInput" type="number" inputmode="numeric" placeholder="Type answer..." />
+              <input id="mathAnswerInput" type="text" inputmode="decimal" placeholder="Enter number (e.g. 15 or 72.50)" />
               <button id="submitMathBtn" class="btn btn-primary">Submit</button>
             </div>
             <div class="numpad">
@@ -220,20 +210,17 @@
               <button class="num-btn" data-num="7">7</button>
               <button class="num-btn" data-num="8">8</button>
               <button class="num-btn" data-num="9">9</button>
-              <button class="num-btn" data-num="C">C</button>
+              <button class="num-btn" data-num=".">.</button>
               <button class="num-btn" data-num="0">0</button>
-              <button class="num-btn" data-num="OK">✓</button>
+              <button class="num-btn" data-num="C">C</button>
             </div>
           </div>
 
-          <!-- Phase 4: Rescue Question -->
+          <!-- Phase 3: Banking Knowledge Rescue Question (Multiple Choice) -->
           <div id="phaseRescue" class="phase-box hidden">
-            <p class="prompt-label">🛟 Rescue Question — Answer correctly to avoid skipping 1 turn!</p>
+            <p class="prompt-label">🛟 Banking Knowledge Rescue — Pick the right answer to keep your next turn!</p>
             <h3 id="rescueQuestionText" class="question-text">...</h3>
-            <div class="btn-pair">
-              <button id="btnRescueRev" class="btn btn-revenue">📈 REVENUE</button>
-              <button id="btnRescueExp" class="btn btn-expense">📉 EXPENSE</button>
-            </div>
+            <div id="rescueOptionsList" class="rescue-options"></div>
           </div>
 
           <!-- Phase 5: Turn Complete -->
@@ -251,7 +238,7 @@
         <!-- Private Player Wallet & Digital Borang 1 / 2 -->
         <div class="card private-panel">
           <div class="private-header">
-            <h3>🔒 My Private Wallet &amp; Statements</h3>
+            <h3>💼 My Wallet &amp; Financial Forms</h3>
             <span id="privateOwnerBadge" class="mini-badge">You</span>
           </div>
 
@@ -261,16 +248,16 @@
               <strong id="privCash">RM100</strong>
             </div>
             <div class="stat-box">
-              <small>Riba-Free Loan</small>
+              <small>0% Loan</small>
               <strong id="privLoan">RM0</strong>
             </div>
             <div class="stat-box">
-              <small>Mata Amal</small>
+              <small>Charity Stars</small>
               <strong id="privStars">0 ⭐</strong>
             </div>
             <div class="stat-box">
-              <small>Accuracy</small>
-              <strong id="privAcc">0% / 0%</strong>
+              <small>Quiz Score</small>
+              <strong id="privAcc">0%</strong>
             </div>
           </div>
 
@@ -282,14 +269,14 @@
 
           <div class="quick-actions-row">
             <button id="exchangeStarBtn" class="btn btn-sm btn-accent">⭐→🔤 2 Stars for Letter</button>
-            <button id="takeLoanBtn" class="btn btn-sm btn-ghost">🏦 Qardhul Hasan Loan</button>
+            <button id="takeLoanBtn" class="btn btn-sm btn-ghost">🏦 Interest-Free Loan</button>
             <button id="repayLoanBtn" class="btn btn-sm btn-ghost">💸 Repay Loan</button>
           </div>
 
-          <!-- Live Borang 1 & 2 Tabs -->
+          <!-- Live Form 1 & 2 Tabs (All in English) -->
           <div class="borang-tabs">
-            <button class="borang-tab active" data-borang="1">Borang 1 (Cash Flow)</button>
-            <button class="borang-tab" data-borang="2">Borang 2 (Income Stmt)</button>
+            <button class="borang-tab active" data-borang="1">Form 1 (Cash Flow)</button>
+            <button class="borang-tab" data-borang="2">Form 2 (Income Statement)</button>
           </div>
           <div id="borang1Content" class="borang-box"></div>
           <div id="borang2Content" class="borang-box hidden"></div>
@@ -323,10 +310,10 @@
               <th>Player</th>
               <th>Net Cash</th>
               <th>Cash / Loan</th>
-              <th>Mata Amal</th>
+              <th>Charity Stars</th>
               <th>Letters (T / JB)</th>
-              <th>Accounting %</th>
-              <th>Math %</th>
+              <th>Finance Quiz %</th>
+              <th>Rescue %</th>
               <th>Overall Score</th>
               <th>Full Win?</th>
             </tr>
@@ -354,7 +341,7 @@
     <!-- Calculator Modal -->
     <div id="calcModal" class="modal hidden">
       <div class="modal-head">
-        <h3>🧮 Digital Kalkulator</h3>
+        <h3>🧮 Digital Calculator</h3>
         <button class="btn-close" data-close-modal>✕</button>
       </div>
       <input id="calcDisplay" type="text" readonly value="0" class="calc-display" />
@@ -369,26 +356,26 @@
     <!-- Rules (Buku Panduan) Modal -->
     <div id="rulesModal" class="modal modal-lg hidden">
       <div class="modal-head">
-        <h3>📖 Buku Panduan — How to Play</h3>
+        <h3>📖 Game Guide — How to Play</h3>
         <button class="btn-close" data-close-modal>✕</button>
       </div>
       <div class="rules-body">
         <h4>1. 30-Minute Adventure (10 Minutes Per Circle)</h4>
         <ul>
-          <li><strong>Circle 1 — Laluan Hasobah (10:00):</strong> Earn pocket money from simple tasks.</li>
-          <li><strong>Circle 2 — Laluan Tijarah (10:00):</strong> Run a <em>Kad Cucur Atap</em> mini-business, earn loop income, and collect letters <strong>T.I.J.A.R.A.H</strong> (RM500 each).</li>
-          <li><strong>Circle 3 — Laluan Jihad Bisnes (10:00):</strong> Buy a <em>Kad Pilihan Bistari</em> (10% buy-in), manage revenue &amp; expenses, donate, and collect <strong>J.I.H.A.D B.I.S.N.E.S</strong> (RM1,000 each) + <em>Mata Amal</em> stars.</li>
+          <li><strong>Circle 1 — Hasobah (10:00):</strong> Earn pocket money from simple tasks.</li>
+          <li><strong>Circle 2 — Tijarah (10:00):</strong> Run a <em>Mini Business Card</em>, earn loop income, and collect letters <strong>T.I.J.A.R.A.H</strong> (RM500 each).</li>
+          <li><strong>Circle 3 — Jihad Bisnes (10:00):</strong> Pick a <em>Company Card</em> (10% buy-in), manage revenue &amp; expenses, donate, and collect <strong>J.I.H.A.D B.I.S.N.E.S</strong> (RM1,000 each) + <em>Charity Stars</em>.</li>
         </ul>
-        <h4>2. Turn Rules (Accounting + Basic Math)</h4>
+        <h4>2. Turn Rules (Finance &amp; Money Quiz)</h4>
         <ul>
-          <li><strong>Step 1 (Accounting Gate):</strong> Classify the scenario as <strong>REVENUE</strong> (money in) or <strong>EXPENSE</strong> (money out).</li>
-          <li><strong>Step 2 (Math Movement):</strong> Pick <strong>Easy (+2 spaces)</strong>, <strong>Medium (+4 spaces)</strong>, or <strong>Hard (+6 spaces)</strong> and solve the math problem to move!</li>
-          <li><strong>Rescue Question:</strong> Land on a Skip Turn square? Answer 1 Rescue Question to keep your next turn.</li>
+          <li><strong>Step 1:</strong> Tap <strong>Easy (+2 spaces)</strong>, <strong>Medium (+4 spaces)</strong>, or <strong>Hard (+6 spaces)</strong>.</li>
+          <li><strong>Step 2:</strong> Solve the everyday money/budgeting question to move your token!</li>
+          <li><strong>Rescue Question:</strong> Land on a Skip Turn square? Answer 1 Banking Knowledge question to keep your next turn.</li>
         </ul>
-        <h4>3. Solo vs AI, Riba-Free Loan &amp; Results</h4>
+        <h4>3. Solo vs AI, Interest-Free Loan &amp; Results</h4>
         <ul>
           <li><strong>1 Player vs AI Bots:</strong> Playing alone? Compete against up to 3 smart AI Bots automatically!</li>
-          <li><strong>Qardhul Hasan Loan:</strong> Need cash? Take a 0% interest loan from the Jurubank and repay it anytime.</li>
+          <li><strong>Interest-Free Loan (0%):</strong> Need cash? Borrow from the Bank with 0% interest and repay anytime.</li>
           <li><strong>Open Results:</strong> At the end of the match, everyone sees the Winner, Leaderboard, and Personal Summary.</li>
         </ul>
       </div>

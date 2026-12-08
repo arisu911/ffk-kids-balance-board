@@ -1,4 +1,4 @@
-// Core Game Engine for FFK Kids Balance Board (30-min / 10-min-per-circle, Borang 1 & 2, Private vs Organizer Results)
+// Core Game Engine for FFK Kids Balance Board (Finance Quiz Movement, 30-min / 10-min-per-circle, Form 1 & 2, Open Results)
 (function (root) {
   function shuffle(arr) {
     const copy = arr.slice();
@@ -33,12 +33,12 @@
       jihadLetters: [],
       cucurAtap: null,
       pilihanBistari: null,
-      accCorrect: 0,
-      accTotal: 0,
-      mathCorrect: 0,
-      mathTotal: 0,
+      accCorrect: 0, // Knowledge / Rescue correct
+      accTotal: 0,   // Knowledge / Rescue total
+      mathCorrect: 0, // Finance Quiz correct
+      mathTotal: 0,   // Finance Quiz total
       borang1: {
-        revenue: [], // { label, amount, circle }
+        revenue: [],
         mataAmalCount: 0
       },
       borang2: {
@@ -72,33 +72,30 @@
       circleTimeLeft: circleDuration,
       totalTimeLeft: circleDuration * 3,
       currentPlayerIndex: 0,
-      turnPhase: "ACCOUNTING_GATE", // ACCOUNTING_GATE | MATH_SELECT | MATH_GATE | RESCUE_GATE | TURN_DONE
+      turnPhase: "MATH_SELECT", // MATH_SELECT | MATH_GATE | RESCUE_GATE | TURN_DONE
       activeQuestion: null,
       lastEvent: {
-        title: "Welcome to Circle 1: Laluan Hasobah!",
-        message: "Answer an Accounting question, then solve Basic Math to move!",
+        title: "Welcome to Circle 1: Hasobah!",
+        message: "Tap Easy (+2), Medium (+4), or Hard (+6) to answer a Finance Question and move!",
         type: "info"
       },
       players,
       queues: {
-        acc_hasobah: shuffle(questions.accounting.filter(q => q.stage === "hasobah")),
-        acc_tijarah: shuffle(questions.accounting.filter(q => q.stage === "tijarah")),
-        acc_jihad_bisnes: shuffle(questions.accounting.filter(q => q.stage === "jihad_bisnes")),
         math_easy: shuffle(questions.math.filter(q => q.difficulty === "easy")),
         math_medium: shuffle(questions.math.filter(q => q.difficulty === "medium")),
-        math_hard: shuffle(questions.math.filter(q => q.difficulty === "hard"))
+        math_hard: shuffle(questions.math.filter(q => q.difficulty === "hard")),
+        knowledge: shuffle(questions.knowledge || [])
       },
       questionsRef: questions,
       boardRef: boardData
     };
   }
 
-  function drawAccountingQuestion(state) {
-    const key = `acc_${state.currentCircle}`;
-    if (!state.queues[key] || state.queues[key].length === 0) {
-      state.queues[key] = shuffle(state.questionsRef.accounting.filter(q => q.stage === state.currentCircle));
+  function drawKnowledgeQuestion(state) {
+    if (!state.queues.knowledge || state.queues.knowledge.length === 0) {
+      state.queues.knowledge = shuffle(state.questionsRef.knowledge || []);
     }
-    return state.queues[key].pop();
+    return state.queues.knowledge.pop();
   }
 
   function drawMathQuestion(state, difficulty) {
@@ -119,7 +116,6 @@
   }
 
   function recordExpense(player, circleId, label, amount) {
-    // Auto riba-free loan if cash drops below 0
     if (player.cash < amount) {
       const needed = amount - player.cash;
       player.loan += needed;
@@ -129,7 +125,6 @@
     if (circleId === "jihad_bisnes") {
       player.borang2.expense.push({ label, amount });
     } else {
-      // Log in borang2 expense or track under borang1 notes
       player.borang2.expense.push({ label: `[${circleId}] ${label}`, amount });
     }
   }
@@ -138,6 +133,19 @@
     player.mataAmal += stars;
     player.borang1.mataAmalCount = player.mataAmal;
     player.borang2.mataAmalCount = player.mataAmal;
+  }
+
+  function findNextMissingLetter(owned, targetArr) {
+    const counts = {};
+    owned.forEach(l => { counts[l] = (counts[l] || 0) + 1; });
+    for (const ch of targetArr) {
+      if (counts[ch] && counts[ch] > 0) {
+        counts[ch]--;
+      } else {
+        return ch;
+      }
+    }
+    return null;
   }
 
   function collectMissingLetter(player, circleId, boardData) {
@@ -166,19 +174,6 @@
     return "";
   }
 
-  function findNextMissingLetter(owned, targetArr) {
-    const counts = {};
-    owned.forEach(l => { counts[l] = (counts[l] || 0) + 1; });
-    for (const ch of targetArr) {
-      if (counts[ch] && counts[ch] > 0) {
-        counts[ch]--;
-      } else {
-        return ch;
-      }
-    }
-    return null;
-  }
-
   function beginTurn(state) {
     if (state.status !== "PLAYING") return;
     const player = state.players[state.currentPlayerIndex];
@@ -193,7 +188,6 @@
       return;
     }
 
-    // Auto-assign business card if entering Tijarah or Jihad Bisnes for first time
     if (state.currentCircle === "tijarah" && !player.cucurAtap) {
       const cards = state.boardRef.cards.cucurAtap;
       player.cucurAtap = cards[Math.floor(Math.random() * cards.length)];
@@ -205,44 +199,14 @@
       recordExpense(player, "jihad_bisnes", `10% Buy-In: ${chosen.title}`, chosen.buyIn);
     }
 
-    state.turnPhase = "ACCOUNTING_GATE";
-    state.activeQuestion = drawAccountingQuestion(state);
-  }
-
-  function submitAccountingAnswer(state, playerId, choice) {
-    const player = state.players[state.currentPlayerIndex];
-    if (!player || player.id !== playerId || state.turnPhase !== "ACCOUNTING_GATE") {
-      return { ok: false, error: "Not your accounting turn." };
-    }
-    const q = state.activeQuestion;
-    const isCorrect = String(choice).toUpperCase() === q.answer;
-    player.accTotal += 1;
-    if (isCorrect) {
-      player.accCorrect += 1;
-      state.turnPhase = "MATH_SELECT";
-      state.activeQuestion = null;
-      state.lastEvent = {
-        title: "Correct Accounting Answer!",
-        message: `${q.feedback} Now choose a Math difficulty to move!`,
-        type: "success"
-      };
-      return { ok: true, correct: true, feedback: q.feedback };
-    } else {
-      state.turnPhase = "TURN_DONE";
-      state.activeQuestion = null;
-      state.lastEvent = {
-        title: "Incorrect Accounting Answer",
-        message: `${q.feedback} Turn ends.`,
-        type: "error"
-      };
-      return { ok: true, correct: false, feedback: q.feedback };
-    }
+    state.turnPhase = "MATH_SELECT";
+    state.activeQuestion = null;
   }
 
   function selectMathDifficulty(state, playerId, difficulty) {
     const player = state.players[state.currentPlayerIndex];
     if (!player || player.id !== playerId || state.turnPhase !== "MATH_SELECT") {
-      return { ok: false, error: "Cannot select math difficulty right now." };
+      return { ok: false, error: "Cannot select difficulty right now." };
     }
     if (!["easy", "medium", "hard"].includes(difficulty)) {
       return { ok: false, error: "Invalid difficulty." };
@@ -252,25 +216,26 @@
     return { ok: true, question: state.activeQuestion };
   }
 
-  function submitMathAnswer(state, playerId, numericAnswer) {
+  function submitMathAnswer(state, playerId, rawAnswer) {
     const player = state.players[state.currentPlayerIndex];
     if (!player || player.id !== playerId || state.turnPhase !== "MATH_GATE") {
-      return { ok: false, error: "Not your math turn." };
+      return { ok: false, error: "Not your quiz turn." };
     }
     const q = state.activeQuestion;
-    const parsed = Number(numericAnswer);
-    const isCorrect = !Number.isNaN(parsed) && parsed === q.answer;
+    const cleaned = String(rawAnswer).replace(/rm|,/gi, "").trim();
+    const parsed = Number(cleaned);
+    const isCorrect = cleaned !== "" && !Number.isNaN(parsed) && Math.abs(parsed - q.answer) < 0.01;
     player.mathTotal += 1;
 
     if (!isCorrect) {
       state.turnPhase = "TURN_DONE";
       state.activeQuestion = null;
       state.lastEvent = {
-        title: "Incorrect Math Answer",
-        message: `Answer was ${q.answer}. ${q.feedback} Turn ends.`,
+        title: "Incorrect Answer",
+        message: `Correct answer was ${q.displayAnswer || q.answer}. Turn ends.`,
         type: "error"
       };
-      return { ok: true, correct: false, feedback: q.feedback, expected: q.answer };
+      return { ok: true, correct: false, feedback: q.feedback, expected: q.displayAnswer || q.answer };
     }
 
     player.mathCorrect += 1;
@@ -286,13 +251,13 @@
     if (passedStart) {
       player.loopsCompleted += 1;
       if (state.currentCircle === "hasobah") {
-        recordRevenue(player, "hasobah", "Hasobah Loop Completion Bonus", 50);
+        recordRevenue(player, "hasobah", "Hasobah Loop Bonus", 50);
         loopMsg = "Completed a Hasobah loop (+RM50)! ";
       } else if (state.currentCircle === "tijarah" && player.cucurAtap) {
-        recordRevenue(player, "tijarah", `Cucur Atap: ${player.cucurAtap.title}`, player.cucurAtap.loopIncome);
+        recordRevenue(player, "tijarah", `Mini Business: ${player.cucurAtap.title}`, player.cucurAtap.loopIncome);
         loopMsg = `Completed Tijarah loop (+RM${player.cucurAtap.loopIncome.toLocaleString()})! `;
       } else if (state.currentCircle === "jihad_bisnes" && player.pilihanBistari) {
-        recordRevenue(player, "jihad_bisnes", `Pilihan Bistari: ${player.pilihanBistari.title}`, player.pilihanBistari.loopIncome);
+        recordRevenue(player, "jihad_bisnes", `Company Income: ${player.pilihanBistari.title}`, player.pilihanBistari.loopIncome);
         loopMsg = `Completed Jihad Bisnes loop (+RM${player.pilihanBistari.loopIncome.toLocaleString()})! `;
       }
     }
@@ -307,7 +272,7 @@
 
     if (tileOutcome.needsRescue) {
       state.turnPhase = "RESCUE_GATE";
-      state.activeQuestion = drawAccountingQuestion(state);
+      state.activeQuestion = drawKnowledgeQuestion(state);
     } else {
       state.turnPhase = "TURN_DONE";
       state.activeQuestion = null;
@@ -331,7 +296,7 @@
     }
     if (tile.type === "mata_amal") {
       addMataAmal(player, tile.stars || 2);
-      return { message: `${tile.desc} (+${tile.stars || 2} Mata Amal)`, type: "success" };
+      return { message: `${tile.desc} (+${tile.stars || 2} Charity Stars)`, type: "success" };
     }
     if (tile.type === "charity") {
       recordExpense(player, cid, tile.label, tile.amount);
@@ -355,18 +320,18 @@
       }
     }
     if (tile.type === "skip_or_rescue") {
-      return { message: "Answer this Rescue Question correctly to avoid losing your next turn!", type: "warning", needsRescue: true };
+      return { message: "Answer this Banking Knowledge Rescue Question to avoid skipping 1 turn!", type: "warning", needsRescue: true };
     }
     return { message: tile.desc || "", type: "info" };
   }
 
-  function submitRescueAnswer(state, playerId, choice) {
+  function submitRescueAnswer(state, playerId, chosenOption) {
     const player = state.players[state.currentPlayerIndex];
     if (!player || player.id !== playerId || state.turnPhase !== "RESCUE_GATE") {
       return { ok: false, error: "Not in rescue gate." };
     }
     const q = state.activeQuestion;
-    const isCorrect = String(choice).toUpperCase() === q.answer;
+    const isCorrect = String(chosenOption).trim() === q.answer;
     player.accTotal += 1;
     if (isCorrect) {
       player.accCorrect += 1;
@@ -441,13 +406,13 @@
   function exchangeMataAmalForLetter(state, playerId) {
     const player = state.players.find(p => p.id === playerId);
     if (!player) return { ok: false, error: "Player not found." };
-    if (player.mataAmal < 2) return { ok: false, error: "Need at least 2 Mata Amal stars." };
+    if (player.mataAmal < 2) return { ok: false, error: "Need at least 2 Charity Stars." };
     if (state.currentCircle === "hasobah") return { ok: false, error: "Letter exchange unlocks in Circle 2 (Tijarah) & Circle 3 (Jihad Bisnes)." };
     player.mataAmal -= 2;
     player.borang1.mataAmalCount = player.mataAmal;
     player.borang2.mataAmalCount = player.mataAmal;
     const msg = collectMissingLetter(player, state.currentCircle, state.boardRef);
-    return { ok: true, message: `Exchanged 2 Mata Amal! ${msg}` };
+    return { ok: true, message: `Exchanged 2 Charity Stars! ${msg}` };
   }
 
   function takeRibaFreeLoan(state, playerId, amount) {
@@ -457,11 +422,11 @@
     const amt = Number(amount);
     if (!amt || amt <= 0) return { ok: false, error: "Enter a positive loan amount." };
     if (player.loan + amt > maxAllowed) {
-      return { ok: false, error: `Max riba-free loan in this circle is RM${maxAllowed.toLocaleString()}.` };
+      return { ok: false, error: `Max interest-free loan in this circle is RM${maxAllowed.toLocaleString()}.` };
     }
     player.loan += amt;
     player.cash += amt;
-    return { ok: true, message: `Received RM${amt.toLocaleString()} Qardhul Hasan (0% interest) loan.` };
+    return { ok: true, message: `Received RM${amt.toLocaleString()} interest-free (0%) loan from the Bank.` };
   }
 
   function repayLoan(state, playerId) {
@@ -472,28 +437,14 @@
     if (pay <= 0) return { ok: false, error: "Not enough cash to repay." };
     player.cash -= pay;
     player.loan -= pay;
-    return { ok: true, message: `Repaid RM${pay.toLocaleString()} toward your riba-free loan.` };
+    return { ok: true, message: `Repaid RM${pay.toLocaleString()} toward your interest-free loan.` };
   }
 
-  // Executes a complete AI Bot turn when current player is an AI opponent
+  // Executes a complete AI Bot turn
   function executeBotTurn(state) {
     if (state.status !== "PLAYING") return { ok: false };
     const bot = state.players[state.currentPlayerIndex];
     if (!bot || !bot.isBot) return { ok: false };
-
-    if (state.turnPhase === "ACCOUNTING_GATE" && state.activeQuestion) {
-      const correctAns = state.activeQuestion.answer;
-      const botPick = Math.random() < 0.80 ? correctAns : (correctAns === "REVENUE" ? "EXPENSE" : "REVENUE");
-      const accRes = submitAccountingAnswer(state, bot.id, botPick);
-      if (!accRes.correct) {
-        state.lastEvent = {
-          title: `🤖 ${bot.name} Missed Accounting`,
-          message: `${bot.name} answered ${botPick}. ${accRes.feedback}`,
-          type: "error"
-        };
-        return { ok: true, step: "TURN_DONE" };
-      }
-    }
 
     if (state.turnPhase === "MATH_SELECT") {
       const r = Math.random();
@@ -503,46 +454,19 @@
 
     if (state.turnPhase === "MATH_GATE" && state.activeQuestion) {
       const ans = state.activeQuestion.answer;
-      const botAns = Math.random() < 0.80 ? ans : ans + 3;
+      const botAns = Math.random() < 0.80 ? ans : ans + 5;
       submitMathAnswer(state, bot.id, botAns);
     }
 
     if (state.turnPhase === "RESCUE_GATE" && state.activeQuestion) {
-      const correctAns = state.activeQuestion.answer;
-      const botPick = Math.random() < 0.75 ? correctAns : (correctAns === "REVENUE" ? "EXPENSE" : "REVENUE");
-      submitRescueAnswer(state, bot.id, botPick);
+      const q = state.activeQuestion;
+      const pick = Math.random() < 0.75 ? q.answer : (q.options.find(o => o !== q.answer) || q.answer);
+      submitRescueAnswer(state, bot.id, pick);
     }
 
     return { ok: true, step: state.turnPhase };
   }
 
-  // Public board state for P2P broadcast (includes full overall results once FINISHED)
-  function getSanitizedPublicState(state) {
-    return {
-      status: state.status,
-      mode: state.mode,
-      currentCircle: state.currentCircle,
-      circleTimeLeft: state.circleTimeLeft,
-      totalTimeLeft: state.totalTimeLeft,
-      currentPlayerIndex: state.currentPlayerIndex,
-      turnPhase: state.turnPhase,
-      activeQuestion: state.activeQuestion,
-      lastEvent: state.lastEvent,
-      players: state.players.map(p => ({
-        id: p.id,
-        name: p.name,
-        isBot: p.isBot,
-        colorId: p.colorId,
-        colorHex: p.colorHex,
-        emoji: p.emoji,
-        tileIndex: p.tileIndex,
-        skipTurns: p.skipTurns
-      })),
-      overallResults: state.status === "FINISHED" ? getOrganizerOverallResults(state) : null
-    };
-  }
-
-  // Strictly private single-player data (players see ONLY their own results)
   function getPlayerPrivateData(state, playerId) {
     const p = state.players.find(pl => pl.id === playerId);
     if (!p) return null;
@@ -584,8 +508,7 @@
     };
   }
 
-  // Organizer / Admin ONLY: Full leaderboard & assessment scoring
-  function getOrganizerOverallResults(state) {
+  function getOverallResults(state) {
     const board = state.boardRef;
     const rows = state.players.map(p => {
       const priv = getPlayerPrivateData(state, p.id);
@@ -609,12 +532,37 @@
     return rows.map((r, idx) => Object.assign(r, { rank: idx + 1 }));
   }
 
-  function exportOrganizerCsv(state) {
-    const rows = getOrganizerOverallResults(state);
+  function getSanitizedPublicState(state) {
+    return {
+      status: state.status,
+      mode: state.mode,
+      currentCircle: state.currentCircle,
+      circleTimeLeft: state.circleTimeLeft,
+      totalTimeLeft: state.totalTimeLeft,
+      currentPlayerIndex: state.currentPlayerIndex,
+      turnPhase: state.turnPhase,
+      activeQuestion: state.activeQuestion,
+      lastEvent: state.lastEvent,
+      players: state.players.map(p => ({
+        id: p.id,
+        name: p.name,
+        isBot: p.isBot,
+        colorId: p.colorId,
+        colorHex: p.colorHex,
+        emoji: p.emoji,
+        tileIndex: p.tileIndex,
+        skipTurns: p.skipTurns
+      })),
+      overallResults: state.status === "FINISHED" ? getOverallResults(state) : null
+    };
+  }
+
+  function exportResultsCsv(state) {
+    const rows = getOverallResults(state);
     const headers = [
       "Rank", "Player Name", "Net Cash (RM)", "Cash (RM)", "Loan (RM)",
-      "Mata Amal Stars", "Tijarah Letters", "Jihad Bisnes Letters",
-      "Accounting Accuracy (%)", "Math Accuracy (%)", "Overall Score", "Full Win Met"
+      "Charity Stars", "Tijarah Letters", "Jihad Bisnes Letters",
+      "Finance Quiz Accuracy (%)", "Rescue Knowledge (%)", "Overall Score", "Full Win Met"
     ];
     const lines = [headers.join(",")];
     rows.forEach(r => {
@@ -627,8 +575,8 @@
         r.mataAmal,
         r.tijarahLetters.length,
         r.jihadLetters.length,
-        r.accountingAccuracy,
         r.mathAccuracy,
+        r.accountingAccuracy,
         r.overallScore,
         r.fullWinMet ? "YES" : "NO"
       ].join(","));
@@ -640,7 +588,6 @@
     createGameState,
     beginTurn,
     executeBotTurn,
-    submitAccountingAnswer,
     selectMathDifficulty,
     submitMathAnswer,
     submitRescueAnswer,
@@ -652,10 +599,10 @@
     repayLoan,
     getSanitizedPublicState,
     getPlayerPrivateData,
-    getOverallResults: getOrganizerOverallResults,
-    getOrganizerOverallResults,
-    exportResultsCsv: exportOrganizerCsv,
-    exportOrganizerCsv
+    getOverallResults,
+    getOrganizerOverallResults: getOverallResults,
+    exportResultsCsv,
+    exportOrganizerCsv: exportResultsCsv
   };
 
   if (typeof module !== "undefined" && module.exports) {

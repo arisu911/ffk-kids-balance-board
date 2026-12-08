@@ -1,4 +1,4 @@
-// UI Controller for FFK Kids Balance Board (Solo vs AI + Pass-and-Play + 4-Device P2P + Open Results)
+// UI Controller for FFK Kids Balance Board (320 Finance Questions, Solo vs AI, 4-Device P2P, Pure English)
 (function (global) {
   const Engine = global.FFK_ENGINE;
   const BoardData = global.FFK_BOARD_DATA;
@@ -7,7 +7,7 @@
   const Audio = global.FFK_AUDIO;
   const Net = global.FFK_NETWORK;
 
-  const STORAGE_KEY = "ffk_kids_balance_state_v2";
+  const STORAGE_KEY = "ffk_kids_balance_state_v3";
 
   let appMode = "local"; // "local" | "host" | "client"
   let myPlayerId = null; // Used in "host" (P1) and "client" (P2..P4)
@@ -111,7 +111,7 @@
     scheduleBotIfNeeded();
   });
 
-  // Host & Play P2P Room (Host plays as Player 1!)
+  // Host & Play P2P Room (Host plays as Player 1)
   $("createRoomBtn").addEventListener("click", () => {
     showLobbyError("");
     const code = Net.makeRoomCode();
@@ -308,28 +308,24 @@
     $("circleSubtitle").textContent = circleObj.subtitle;
     renderTimersOnly();
 
-    // Hide match-advance buttons for remote P2P clients
     $("nextCircleBtn").classList.toggle("hidden", appMode === "client");
     $("endMatchBtn").classList.toggle("hidden", appMode === "client");
 
-    // Event banner
     const eb = $("eventBanner");
     eb.className = `event-banner ${pub.lastEvent ? pub.lastEvent.type : "info"}`;
     $("eventTitle").textContent = pub.lastEvent ? pub.lastEvent.title : "";
     $("eventMessage").textContent = pub.lastEvent ? pub.lastEvent.message : "";
 
-    // SVG Board
     BoardSvg.renderBoard($("boardSvg"), pub, (circle, tile) => {
       $("eventTitle").textContent = `${circle.name} — ${tile.label}`;
       $("eventMessage").textContent = tile.desc;
     });
 
-    // Turn Card
     const curPlayer = pub.players[pub.currentPlayerIndex];
     $("turnPlayerBadge").textContent = `${curPlayer.isBot ? "🤖 " : ""}${curPlayer.emoji} ${curPlayer.name}'s Turn`;
     const isMyTurn = !curPlayer.isBot && (appMode === "local" || (myPlayerId && myPlayerId === curPlayer.id));
 
-    ["phaseAccounting", "phaseMathSelect", "phaseMathGate", "phaseRescue", "phaseTurnDone", "phaseWaiting"].forEach(id => {
+    ["phaseMathSelect", "phaseMathGate", "phaseRescue", "phaseTurnDone", "phaseWaiting"].forEach(id => {
       $(id).classList.add("hidden");
     });
 
@@ -338,19 +334,26 @@
       $("waitingPlayerName").textContent = curPlayer.isBot ? `🤖 ${curPlayer.name} (AI)` : curPlayer.name;
       $("phaseWaiting").classList.remove("hidden");
     } else {
-      $("turnPhaseLabel").textContent = pub.turnPhase.replace("_", " ");
-      if (pub.turnPhase === "ACCOUNTING_GATE" && pub.activeQuestion) {
-        $("accQuestionText").textContent = pub.activeQuestion.question;
-        $("phaseAccounting").classList.remove("hidden");
-      } else if (pub.turnPhase === "MATH_SELECT") {
+      $("turnPhaseLabel").textContent = pub.turnPhase === "MATH_SELECT" ? "STEP 1: PICK LEVEL" : pub.turnPhase.replace("_", " ");
+      if (pub.turnPhase === "MATH_SELECT") {
         $("phaseMathSelect").classList.remove("hidden");
       } else if (pub.turnPhase === "MATH_GATE" && pub.activeQuestion) {
         $("mathStepsBadge").textContent = pub.activeQuestion.steps;
+        $("mathUnitHint").textContent = pub.activeQuestion.unitHint ? `(Answer in ${pub.activeQuestion.unitHint})` : "";
         $("mathQuestionText").textContent = pub.activeQuestion.question;
         $("mathAnswerInput").value = "";
         $("phaseMathGate").classList.remove("hidden");
       } else if (pub.turnPhase === "RESCUE_GATE" && pub.activeQuestion) {
         $("rescueQuestionText").textContent = pub.activeQuestion.question;
+        const optContainer = $("rescueOptionsList");
+        optContainer.innerHTML = "";
+        (pub.activeQuestion.options || []).forEach(opt => {
+          const b = document.createElement("button");
+          b.className = "rescue-opt-btn";
+          b.textContent = opt;
+          b.addEventListener("click", () => dispatchAction({ action: "RESCUE", choice: opt, playerId: myPlayerId }));
+          optContainer.appendChild(b);
+        });
         $("phaseRescue").classList.remove("hidden");
       } else if (pub.turnPhase === "TURN_DONE") {
         $("turnDoneSummary").textContent = pub.lastEvent ? pub.lastEvent.message : "Turn complete!";
@@ -378,17 +381,17 @@
     $("privCash").textContent = `RM${priv.cash.toLocaleString()}`;
     $("privLoan").textContent = `RM${priv.loan.toLocaleString()}`;
     $("privStars").textContent = `${priv.mataAmal} ⭐`;
-    $("privAcc").textContent = `${priv.accountingAccuracy}% / ${priv.mathAccuracy}%`;
+    $("privAcc").textContent = `${priv.mathAccuracy}% (${priv.mathCorrect}/${priv.mathTotal})`;
 
     $("privTijarahLetters").textContent = priv.tijarahLetters.length ? priv.tijarahLetters.join(" ") : "None yet";
     $("privJihadLetters").textContent = priv.jihadLetters.length ? priv.jihadLetters.join(" ") : "None yet";
 
     const bizEl = $("privBusinessCard");
     if (priv.pilihanBistari) {
-      bizEl.textContent = `🏢 Pilihan Bistari: ${priv.pilihanBistari.title} (+RM${priv.pilihanBistari.loopIncome}/loop)`;
+      bizEl.textContent = `🏢 Company Card: ${priv.pilihanBistari.title} (+RM${priv.pilihanBistari.loopIncome}/loop)`;
       bizEl.classList.remove("hidden");
     } else if (priv.cucurAtap) {
-      bizEl.textContent = `🏪 Cucur Atap: ${priv.cucurAtap.title} (+RM${priv.cucurAtap.loopIncome}/loop)`;
+      bizEl.textContent = `🏪 Mini Business: ${priv.cucurAtap.title} (+RM${priv.cucurAtap.loopIncome}/loop)`;
       bizEl.classList.remove("hidden");
     } else {
       bizEl.classList.add("hidden");
@@ -401,7 +404,7 @@
         <tbody>${b1Rows || `<tr><td colspan="2">No entries yet</td></tr>`}</tbody>
         <tfoot><tr><th>Total Revenue</th><th>RM${priv.borang1.totalRevenue.toLocaleString()}</th></tr></tfoot>
       </table>
-      <p style="margin:6px 0 0;color:#94a3b8;">B) Mata Amal Stars: <strong>${priv.borang1.mataAmalCount}</strong></p>
+      <p style="margin:6px 0 0;color:#94a3b8;">B) Charity Stars: <strong>${priv.borang1.mataAmalCount}</strong></p>
     `;
 
     const rev2Rows = priv.borang2.revenue.map((r, i) => `<tr><td>${i + 1}. ${r.label}</td><td>+RM${r.amount.toLocaleString()}</td></tr>`).join("");
@@ -421,7 +424,7 @@
     `;
   }
 
-  // ---- ACTION DISPATCH (Local vs P2P Client -> Host) ----
+  // ---- ACTION DISPATCH ----
   function dispatchAction(actionObj) {
     if (appMode === "client") {
       Net.sendActionToHost(actionObj);
@@ -430,10 +433,7 @@
     if (!gameState) return;
     const pid = actionObj.playerId || gameState.players[gameState.currentPlayerIndex].id;
 
-    if (actionObj.action === "ACC") {
-      const res = Engine.submitAccountingAnswer(gameState, pid, actionObj.choice);
-      if (res.ok) res.correct ? Audio.playCorrect() : Audio.playWrong();
-    } else if (actionObj.action === "DIFF") {
+    if (actionObj.action === "DIFF") {
       Engine.selectMathDifficulty(gameState, pid, actionObj.difficulty);
     } else if (actionObj.action === "MATH") {
       const res = Engine.submitMathAnswer(gameState, pid, actionObj.answer);
@@ -449,7 +449,7 @@
       gameState.lastEvent = { title: "Letter Exchange", message: res.ok ? res.message : res.error, type: res.ok ? "success" : "warning" };
     } else if (actionObj.action === "TAKE_LOAN") {
       const res = Engine.takeRibaFreeLoan(gameState, pid, actionObj.amount);
-      gameState.lastEvent = { title: "Qardhul Hasan Loan", message: res.ok ? res.message : res.error, type: res.ok ? "info" : "warning" };
+      gameState.lastEvent = { title: "Interest-Free Loan", message: res.ok ? res.message : res.error, type: res.ok ? "info" : "warning" };
     } else if (actionObj.action === "REPAY_LOAN") {
       const res = Engine.repayLoan(gameState, pid);
       gameState.lastEvent = { title: "Loan Repayment", message: res.ok ? res.message : res.error, type: res.ok ? "success" : "warning" };
@@ -464,9 +464,6 @@
     dispatchAction(msg);
   }
 
-  // Turn Buttons
-  $("btnRevenue").addEventListener("click", () => dispatchAction({ action: "ACC", choice: "REVENUE", playerId: myPlayerId }));
-  $("btnExpense").addEventListener("click", () => dispatchAction({ action: "ACC", choice: "EXPENSE", playerId: myPlayerId }));
   document.querySelectorAll("[data-diff]").forEach(b => {
     b.addEventListener("click", () => dispatchAction({ action: "DIFF", difficulty: b.dataset.diff, playerId: myPlayerId }));
   });
@@ -482,19 +479,16 @@
       const k = btn.dataset.num;
       const inp = $("mathAnswerInput");
       if (k === "C") inp.value = "";
-      else if (k === "OK") $("submitMathBtn").click();
+      else if (k === "." && inp.value.includes(".")) return;
       else inp.value += k;
     });
   });
 
-  $("btnRescueRev").addEventListener("click", () => dispatchAction({ action: "RESCUE", choice: "REVENUE", playerId: myPlayerId }));
-  $("btnRescueExp").addEventListener("click", () => dispatchAction({ action: "RESCUE", choice: "EXPENSE", playerId: myPlayerId }));
   $("nextTurnBtn").addEventListener("click", () => dispatchAction({ action: "NEXT_TURN", playerId: myPlayerId }));
 
-  // Private Wallet Actions
   $("exchangeStarBtn").addEventListener("click", () => dispatchAction({ action: "EXCHANGE_STAR", playerId: myPlayerId }));
   $("takeLoanBtn").addEventListener("click", () => {
-    const amt = global.prompt("Enter Qardhul Hasan (0% interest) loan amount (RM):", "500");
+    const amt = global.prompt("Enter 0% Interest-Free Loan amount (RM):", "500");
     if (amt) dispatchAction({ action: "TAKE_LOAN", amount: Number(amt), playerId: myPlayerId });
   });
   $("repayLoanBtn").addEventListener("click", () => dispatchAction({ action: "REPAY_LOAN", playerId: myPlayerId }));
@@ -518,7 +512,7 @@
 
     const top = rows[0];
     $("winnerBanner").textContent = top
-      ? `🏆 Winner: ${top.emoji} ${top.name} — Overall Score: RM${top.overallScore.toLocaleString()} | Net Cash: RM${top.netCash.toLocaleString()} | Mata Amal: ${top.mataAmal} ⭐`
+      ? `🏆 Winner: ${top.emoji} ${top.name} — Overall Score: RM${top.overallScore.toLocaleString()} | Net Cash: RM${top.netCash.toLocaleString()} | Charity Stars: ${top.mataAmal} ⭐`
       : "No match data.";
 
     $("leaderboardTableBody").innerHTML = rows.map(r => `
@@ -529,8 +523,8 @@
         <td>RM${r.cash.toLocaleString()} / RM${r.loan.toLocaleString()}</td>
         <td>${r.mataAmal} ⭐</td>
         <td>${r.tijarahLetters.length}/7 &bull; ${r.jihadLetters.length}/11</td>
-        <td>${r.accountingAccuracy}% (${r.accCorrect}/${r.accTotal})</td>
         <td>${r.mathAccuracy}% (${r.mathCorrect}/${r.mathTotal})</td>
+        <td>${r.accountingAccuracy}% (${r.accCorrect}/${r.accTotal})</td>
         <td><strong>RM${r.overallScore.toLocaleString()}</strong></td>
         <td>${r.fullWinMet ? "✅ YES" : "⏱️ Timed"}</td>
       </tr>
@@ -555,9 +549,9 @@
     $("privResultTitle").textContent = `${priv.emoji} ${priv.name}'s Personal Summary`;
     $("privResultBody").innerHTML = `
       <div class="priv-stat"><small>Net Cash (Cash - Loan)</small><strong>RM${priv.netCash.toLocaleString()}</strong></div>
-      <div class="priv-stat"><small>Mata Amal Stars</small><strong>${priv.mataAmal} ⭐</strong></div>
-      <div class="priv-stat"><small>Accounting Accuracy</small><strong>${priv.accountingAccuracy}% (${priv.accCorrect}/${priv.accTotal})</strong></div>
-      <div class="priv-stat"><small>Math Accuracy</small><strong>${priv.mathAccuracy}% (${priv.mathCorrect}/${priv.mathTotal})</strong></div>
+      <div class="priv-stat"><small>Charity Stars</small><strong>${priv.mataAmal} ⭐</strong></div>
+      <div class="priv-stat"><small>Finance Quiz Accuracy</small><strong>${priv.mathAccuracy}% (${priv.mathCorrect}/${priv.mathTotal})</strong></div>
+      <div class="priv-stat"><small>Rescue Knowledge</small><strong>${priv.accountingAccuracy}% (${priv.accCorrect}/${priv.accTotal})</strong></div>
       <div class="priv-stat"><small>T.I.J.A.R.A.H Letters</small><strong>${priv.tijarahLetters.length}/7</strong></div>
       <div class="priv-stat"><small>J.I.H.A.D B.I.S.N.E.S Letters</small><strong>${priv.jihadLetters.length}/11</strong></div>
     `;
@@ -573,15 +567,15 @@
     if (!rows.length) return;
     const headers = [
       "Rank", "Player Name", "Net Cash (RM)", "Cash (RM)", "Loan (RM)",
-      "Mata Amal Stars", "Tijarah Letters", "Jihad Bisnes Letters",
-      "Accounting Accuracy (%)", "Math Accuracy (%)", "Overall Score", "Full Win Met"
+      "Charity Stars", "Tijarah Letters", "Jihad Bisnes Letters",
+      "Finance Quiz Accuracy (%)", "Rescue Knowledge (%)", "Overall Score", "Full Win Met"
     ];
     const lines = [headers.join(",")];
     rows.forEach(r => {
       lines.push([
         r.rank, `"${r.name.replace(/"/g, '""')}"`, r.netCash, r.cash, r.loan,
         r.mataAmal, r.tijarahLetters.length, r.jihadLetters.length,
-        r.accountingAccuracy, r.mathAccuracy, r.overallScore, r.fullWinMet ? "YES" : "NO"
+        r.mathAccuracy, r.accountingAccuracy, r.overallScore, r.fullWinMet ? "YES" : "NO"
       ].join(","));
     });
     const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8;" });
